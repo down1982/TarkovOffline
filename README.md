@@ -7,13 +7,13 @@
 ## 🌟 核心功能
 
 1. **🌳 任务管理 (DAG 拓扑树 + 全列表)**
-   - 收录 602 个任务与 347 条前置依赖连线，采用高性能 Canvas 2D + 视口裁剪渲染。
+   - 已同步 EFT **1.4.0+**（通过开源 `json.tarkov.dev` JSON API），收录 **551 个任务**（含圣诞活动任务「圣诞晚餐」）与 **262 条前置依赖连线**，采用高性能 Canvas 2D + 视口裁剪渲染。
    - 支持 PvP / PvE 与阵营过滤、商人快捷定位、Kappa 必需标记、分支子目标独立勾选与前置自动解锁联动。
 2. **🏠 藏身处升级计算器 (Hideout Planner)**
-   - 覆盖 26 个设施（Lv.0 至满级），前置依赖自检、卢布/美元/欧元资金统计、材料收集步进器。
+   - 覆盖 **27 个设施**（26 个常驻设施 + 圣诞树，Lv.0 至满级），前置依赖自检、卢布/美元/欧元资金统计、材料收集步进器。
    - 支持一键汇总所有剩余未满级所需材料与用途跳转。
 3. **📦 战局必留物品速查 (FIR Collection Tracker)**
-   - 收录 282 种任务、藏身处与 Collector 所需核心物品。
+   - 收录 **302 种**任务、藏身处与 Collector 所需核心物品（含完整本地化离线图标）。
    - 与任务完成状态和藏身处升级进度**实时联动动态扣减**剩余所需数量，快速区分「🔥 战局带出 (FIR)」与「✔ 可跳蚤购买」。
 4. **☁️ 跨设备云同步与本地备份 (零自建后端)**
    - **本地 JSON 导入导出**：随时导出/导入完整进度备份文件，完全离线保存于浏览器 `localStorage`。
@@ -48,6 +48,16 @@ py server.py
 
 随后在浏览器访问：`http://localhost:8080`
 
+（可选）批量扫描 Steam 截图目录（`3932890\screenshots`）并一键导出可导入网页 / Google Drive 的 `v2.0` 进度 JSON：
+```bash
+py scripts/scan_steam_screenshots.py
+```
+
+（可选）从 `json.tarkov.dev` 一键更新最新中文游戏数据：
+```bash
+py scripts/sync_tarkov_dev.py
+```
+
 （可选）在游戏内使用本地截屏速查伴侣：
 ```bash
 py scripts/screen_hotkey_scanner.py
@@ -68,9 +78,10 @@ TarkovOffline/
 │   ├── manifest.json                   # PWA 清单
 │   └── sw.js                           # Service Worker 离线缓存
 ├── scripts/
+│   ├── scan_steam_screenshots.py       # 批量扫描 Steam 截图导出 v2.0 进度 JSON
 │   ├── scanner_engine.py               # RapidOCR 本地识别与模糊匹配引擎
 │   ├── screen_hotkey_scanner.py        # 游戏内截屏伴侣脚本
-│   └── sync_tarkov_dev.py              # tarkov.dev GraphQL 同步与拓扑自动布局生成器
+│   └── sync_tarkov_dev.py              # json.tarkov.dev 中文数据同步与拓扑自动布局生成器
 ├── server.py                           # 本地静态托管 + OCR API 服务
 ├── LICENSE                             # MIT License
 └── README.md
@@ -81,5 +92,5 @@ TarkovOffline/
 ## 🙏 数据来源与版权声明
 
 - 本项目源码以 **MIT License** 开源发布，仅作玩家社区学习与非商业辅助用途。
-- 游戏机制数据同步脚本对接开源社区 API **[tarkov.dev](https://tarkov.dev/)**（`the-hideout/tarkov-api`）。
+- 游戏机制数据同步脚本对接开源社区 JSON API **[tarkov.dev](https://tarkov.dev/)**（`https://json.tarkov.dev/`）。
 - 《Escape from Tarkov》（逃离塔科夫）相关的游戏名称、商人、任务文案与物品图标资源知识产权均归 **Battlestate Games** 所有。

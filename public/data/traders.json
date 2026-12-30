@@ -4,76 +4,320 @@
     "name": "Prapor (俄商)",
     "avatar": "./uploads/trader/54cb50c76803fa8b248b4571.webp",
     "x": 740.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 0,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 6,
+        "requiredReputation": 0.7,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 21,
+        "requiredReputation": 2.7,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 36,
+        "requiredReputation": 7.9,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:54cb57776803fa99248b456e",
     "name": "Therapist (医商)",
     "avatar": "./uploads/trader/54cb57776803fa99248b456e.webp",
     "x": 2460.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 0,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 5,
+        "requiredReputation": 0.6,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 18,
+        "requiredReputation": 2.1,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 37,
+        "requiredReputation": 5.8,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:579dc571d53a0658a154fbec",
     "name": "Fence (黑商)",
     "avatar": "./uploads/trader/579dc571d53a0658a154fbec.webp",
     "x": 4180.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 0,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 6,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:58330581ace78e27b8b10cee",
     "name": "Skier (配件商)",
     "avatar": "./uploads/trader/58330581ace78e27b8b10cee.webp",
     "x": 5900.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 7,
+        "requiredReputation": 0.6,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 22,
+        "requiredReputation": 2.1,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 38,
+        "requiredReputation": 5.8,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:5935c25fb3acc3127c3d8cd9",
     "name": "Peacekeeper (美商)",
     "avatar": "./uploads/trader/5935c25fb3acc3127c3d8cd9.webp",
     "x": 7620.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 8,
+        "requiredReputation": 0.5,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 19,
+        "requiredReputation": 2.2,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 37,
+        "requiredReputation": 6,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:5a7c2eca46aef81a7ca2145d",
     "name": "Mechanic (机械师)",
     "avatar": "./uploads/trader/5a7c2eca46aef81a7ca2145d.webp",
     "x": 9340.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 12,
+        "requiredReputation": 0.6,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 26,
+        "requiredReputation": 2.3,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 40,
+        "requiredReputation": 7.6,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:5ac3b934156ae10c4430e83c",
     "name": "Ragman (服装商)",
     "avatar": "./uploads/trader/5ac3b934156ae10c4430e83c.webp",
     "x": 11060.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 12,
+        "requiredReputation": 0.5,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 27,
+        "requiredReputation": 2,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 42,
+        "requiredReputation": 6.5,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:5c0647fdd443bc2504c2d371",
     "name": "Jaeger (猎人)",
     "avatar": "./uploads/trader/5c0647fdd443bc2504c2d371.webp",
     "x": 12780.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 9,
+        "requiredReputation": 0.6,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 17,
+        "requiredReputation": 2.1,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 33,
+        "requiredReputation": 7.3,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:638f541a29ffd1183d187f57",
     "name": "Lightkeeper (灯塔守夜人)",
     "avatar": "./uploads/trader/638f541a29ffd1183d187f57.webp",
     "x": 14500.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:656f0f98d80a697f855d34b1",
     "name": "BTR司机",
     "avatar": "./uploads/trader/656f0f98d80a697f855d34b1.webp",
     "x": 16220.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      }
+    ]
   },
   {
     "key": "trader:6617beeaa9cfa777ca915b7c",
     "name": "竞技场裁判 (Ref)",
     "avatar": "./uploads/trader/6617beeaa9cfa777ca915b7c.webp",
     "x": 17940.0,
-    "y": 20.0
+    "y": 20.0,
+    "levels": [
+      {
+        "level": 1,
+        "requiredPlayerLevel": 1,
+        "requiredReputation": 0,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 2,
+        "requiredPlayerLevel": 15,
+        "requiredReputation": 0.25,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 3,
+        "requiredPlayerLevel": 25,
+        "requiredReputation": 0.5,
+        "requiredCommerce": 0
+      },
+      {
+        "level": 4,
+        "requiredPlayerLevel": 35,
+        "requiredReputation": 1.2,
+        "requiredCommerce": 0
+      }
+    ]
   }
 ]

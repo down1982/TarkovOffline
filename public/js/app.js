@@ -8,12 +8,13 @@
 
     let currentView = 'view-tasks';
 
-    // 2. Initialize Core Viewers (Tasks, Hideout, Collection, Scanner, GDrive)
+    // 2. Initialize Core Viewers (Tasks, Hideout, Collection, Scanner, ServerSync, GDrive)
     const taskViewer = new window.TaskViewer();
     const hideoutViewer = new window.HideoutViewer();
     const collectionViewer = new window.CollectionViewer();
     const commandPalette = new window.CommandPalette();
     const scannerController = new window.ScannerController();
+    const serverSync = window.ServerSync ? new window.ServerSync() : null;
     const gdriveSync = window.GDriveSync ? new window.GDriveSync() : null;
 
     function exportBackupData() {
@@ -103,6 +104,7 @@
       collectionViewer,
       commandPalette,
       scannerController,
+      serverSync,
       gdriveSync,
       exportBackupData,
       applyBackupData

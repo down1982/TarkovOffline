@@ -214,6 +214,32 @@
           <div id="backup-status-text" style="margin-top:14px;font-size:13px;color:#10b981;"></div>
         </div>
 
+        <!-- Private Server Cloud Sync Card (Aliyun ECS / Tailscale) -->
+        <div class="sync-card" id="server-sync-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+            <h2 style="margin-bottom:0;">🖥️ 阿里云私人服务器同步（Tailscale 内网直连）</h2>
+            <span id="server-sync-badge" class="gdrive-badge">检测中...</span>
+          </div>
+          <p>直接将任务、藏身处与留物进度同步至你自己的阿里云服务器（国内直连秒开、免代理、无需 Google Drive），仅对你的 Tailnet 内网设备开放。</p>
+
+          <div id="server-token-row" class="gdrive-config-row" style="display:none;margin-bottom:14px;">
+            <input id="server-token-input" type="password" class="gdrive-input" placeholder="输入服务器同步令牌 (X-Sync-Token)">
+            <button type="button" id="server-save-token-btn" class="btn-primary btn-neutral" style="padding:9px 16px;">🔑 保存令牌</button>
+          </div>
+
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+            <button type="button" id="server-push-btn" class="btn-primary" disabled>⬆️ 上传覆盖服务器存档</button>
+            <button type="button" id="server-pull-btn" class="btn-primary btn-blue" disabled>⬇️ 从服务器拉取恢复</button>
+            <label class="gdrive-autosync-label" title="修改任务/藏身处/留物进度 3 秒后自动上传到私人服务器">
+              <input type="checkbox" id="server-autosync-toggle" disabled>
+              <span>修改后自动同步到服务器</span>
+            </label>
+          </div>
+
+          <div id="server-sync-meta" style="margin-top:12px;font-size:12px;color:#8b949e;"></div>
+          <div id="server-sync-status" style="margin-top:8px;font-size:13px;color:#10b981;"></div>
+        </div>
+
         <!-- Google Drive Cloud Sync Card -->
         <div class="sync-card" id="gdrive-sync-card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
@@ -256,28 +282,28 @@
 
         <div class="sync-card">
           <h2>📦 极简轻量离线数据库架构</h2>
-          <p>当前系统采用完全解耦的离线架构：全部 602 个任务拓扑图、26 个藏身处设施升级树、282 种战局必留物均完整保存在本地。断网环境下仍可毫秒级流畅访问！</p>
+          <p>当前系统采用完全解耦的离线架构：全部 551 个任务拓扑图（含 1.4.0 新任务与圣诞活动）、27 个藏身处设施升级树（含圣诞树）、302 种战局必留物均完整保存在本地。断网环境下仍可毫秒级流畅访问！</p>
           
           <div class="sync-stats-grid">
             <div class="sync-stat-box">
               <div class="sync-stat-title">任务拓扑数据库</div>
-              <div class="sync-stat-val">602 个</div>
-              <div style="font-size:12px;color:#8b929c;margin-top:4px;">含前置 DAG 关系与子目标细分管理</div>
+              <div class="sync-stat-val">551 个</div>
+              <div style="font-size:12px;color:#8b929c;margin-top:4px;">已同步 EFT 1.4.0+ · 含前置 DAG 关系与子目标</div>
             </div>
             <div class="sync-stat-box">
               <div class="sync-stat-title">藏身处建造设施</div>
-              <div class="sync-stat-val">26 处</div>
-              <div style="font-size:12px;color:#8b929c;margin-top:4px;">含 78 级升级消耗与材料汇总</div>
+              <div class="sync-stat-val">27 处</div>
+              <div style="font-size:12px;color:#8b929c;margin-top:4px;">含 26 常驻设施 + 圣诞树与材料汇总</div>
             </div>
             <div class="sync-stat-box">
               <div class="sync-stat-title">战局必留物品库</div>
-              <div class="sync-stat-val">282 种</div>
-              <div style="font-size:12px;color:#8b929c;margin-top:4px;">联动任务与藏身处动态扣减</div>
+              <div class="sync-stat-val">302 种</div>
+              <div style="font-size:12px;color:#8b929c;margin-top:4px;">联动任务与藏身处动态扣减（0 外链图标）</div>
             </div>
             <div class="sync-stat-box">
               <div class="sync-stat-title">离线访问模式</div>
               <div class="sync-stat-val" style="color:#10b981;">100% 极简离线</div>
-              <div style="font-size:12px;color:#8b929c;margin-top:4px;">极简 12MB 体积 · 支持 PWA 桌面客户端</div>
+              <div style="font-size:12px;color:#8b929c;margin-top:4px;">约 7.5MB 体积 · 支持 PWA 桌面客户端</div>
             </div>
           </div>
         </div>
@@ -330,6 +356,7 @@
   <script src="./js/collection-viewer.js"></script>
   <script src="./js/command-palette.js"></script>
   <script src="./js/scanner-controller.js"></script>
+  <script src="./js/server-sync.js?v=20261230"></script>
   <script src="./js/gdrive-sync.js?v=20261123-oss"></script>
   <script src="./js/app.js"></script>
 </body>

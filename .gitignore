@@ -5,3 +5,4 @@ __pycache__/
 Thumbs.db
 .env
 *.log
+tarkov_steam_scan_save_*.json

@@ -932,7 +932,7 @@
 
     updateStats() {
       const completedCount = Object.keys(this.progress.completed).filter(k => this.progress.completed[k]).length;
-      const totalCount = this.tasks.length || 602;
+      const totalCount = this.tasks.length || 551;
       const percent = totalCount > 0 ? ((completedCount / totalCount) * 100).toFixed(1) : '0.0';
 
       const label = document.getElementById('task-progress-label');
