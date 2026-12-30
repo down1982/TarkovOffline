@@ -3,51 +3,67 @@
 
   const STORAGE_KEY = 'tarkov_offline_task_progress_v2';
 
+  const CARD_W_COMPACT = 220;
+  const CARD_H_COMPACT = 68;
+  const CARD_W_DETAIL = 260;
+  const CARD_H_DETAIL = 152;
+
   class TaskViewer {
     constructor() {
       this.tasks = [];
       this.tasksMap = new Map();
       this.edges = [];
-      this.precomputedEdges = [];
+      this.parentsMap = new Map();
+      this.childrenMap = new Map();
       this.tradersList = [];
       this.tradersMap = new Map();
       this.sectionsList = [];
       this.sectionsMap = new Map();
-      this.subview = 'tree'; // 'tree' | 'list'
 
-      // DOM Node references cache: { [id]: HTMLElement }
+      this.subview = 'tree'; // 'tree' | 'list'
+      this.filterTrader = 'Prapor'; // Default single-trader focus so tree stays clean & readable
+      this.filterStatus = 'all';
+      this.filterMode = 'all'; // 'all' | 'pve' | 'pvp'
+      this.onlyKappa = false;
+      this.hideCompleted = false;
+      this.compactMode = true;
+      this.searchQuery = '';
+
+      // Dynamic layout outputs
+      this.visibleTasks = [];
+      this.layoutPos = new Map(); // taskId -> { x, y, w, h }
+      this.layoutEdges = [];
+      this.layerLabels = [];
       this.nodeElements = new Map();
-      this.sectionElements = new Map();
-      this.traderElements = new Map();
+
+      // Interactive focus state
+      this.hoveredTaskId = null;
+      this.selectedTaskId = null;
+      this.relatedSet = new Set();
 
       // Progress State
       this.progress = {
         completed: {},
         objectives: {},
-        mode: 'pvp',
+        mode: 'pve',
         faction: 'all'
       };
 
       // Canvas / Pan-Zoom State
-      this.scale = 0.55;
-      this.tx = 120;
-      this.ty = 80;
+      this.scale = 0.85;
+      this.tx = 60;
+      this.ty = 40;
       this.isPanning = false;
       this.startX = 0;
       this.startY = 0;
       this.rafId = null;
 
-      // Filter State
-      this.filterTrader = 'all';
-      this.filterStatus = 'all'; // 'all' | 'available' | 'locked' | 'completed'
-      this.searchQuery = '';
-
-      // Canvas 2D
       this.canvas = null;
       this.ctx = null;
       this.dpr = window.devicePixelRatio || 1;
       this.viewW = 0;
       this.viewH = 0;
+      this.eventsBound = false;
     }
 
     async init() {
@@ -55,7 +71,8 @@
       await this.loadData();
       this.initCanvas();
       this.bindEvents();
-      this.render();
+      this.buildTraderTabs();
+      this.render({ fit: true });
     }
 
     loadProgress() {
@@ -77,6 +94,7 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
         this.updateStats();
+        this.updateTraderTabCounts();
         window.dispatchEvent(new CustomEvent('tarkov:progress-changed', { detail: { module: 'tasks' } }));
       } catch (e) {
         console.warn('Failed to save task progress:', e);
@@ -96,79 +114,42 @@
         this.edges = data.edges || [];
         this.tradersList = resTraders.ok ? ((await resTraders.json()) || []) : [];
         this.sectionsList = resSections.ok ? ((await resSections.json()) || []) : [];
-        this.taskMapLinks = {};
 
-        // Build Maps
-        this.tasks.forEach(t => this.tasksMap.set(String(t.id), t));
+        this.tasksMap.clear();
+        this.parentsMap.clear();
+        this.childrenMap.clear();
+
+        this.tasks.forEach(t => {
+          const id = String(t.id);
+          this.tasksMap.set(id, t);
+          this.parentsMap.set(id, []);
+          this.childrenMap.set(id, []);
+        });
+
         this.tradersList.forEach(t => this.tradersMap.set(String(t.key), t));
         this.sectionsList.forEach(s => this.sectionsMap.set(String(s.key), s));
 
-        // Precompute Edge Coordinates for zero-overhead canvas rendering
-        this.precomputeEdgeCoordinates();
+        this.edges.forEach(e => {
+          const fromId = String(e.from_task_id);
+          const toId = String(e.to_task_id);
+          if (this.tasksMap.has(fromId) && this.tasksMap.has(toId)) {
+            this.parentsMap.get(toId).push(fromId);
+            this.childrenMap.get(fromId).push(toId);
+          }
+        });
       } catch (e) {
         console.error('Failed to load task data:', e);
       }
     }
 
-    precomputeEdgeCoordinates() {
-      this.precomputedEdges = [];
+    parseLevelNum(levelStr) {
+      const m = String(levelStr || '1').match(/(\d+)/);
+      return m ? parseInt(m[1], 10) : 1;
+    }
 
-      this.edges.forEach(edge => {
-        const fromId = String(edge.from_task_id);
-        const toId = String(edge.to_task_id);
-
-        let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-
-        // Resolve From Node
-        if (this.tasksMap.has(fromId)) {
-          const t = this.tasksMap.get(fromId);
-          x1 = t.base_x + 130;
-          y1 = t.base_y + 160;
-        } else if (this.tradersMap.has(fromId)) {
-          const tr = this.tradersMap.get(fromId);
-          x1 = tr.x + 90;
-          y1 = tr.y + 60;
-        } else if (this.sectionsMap.has(fromId)) {
-          const s = this.sectionsMap.get(fromId);
-          x1 = s.x + 75;
-          y1 = s.y + 35;
-        } else {
-          return;
-        }
-
-        // Resolve To Node
-        if (this.tasksMap.has(toId)) {
-          const t = this.tasksMap.get(toId);
-          x2 = t.base_x + 130;
-          y2 = t.base_y;
-        } else if (this.sectionsMap.has(toId)) {
-          const s = this.sectionsMap.get(toId);
-          x2 = s.x + 75;
-          y2 = s.y;
-        } else if (this.tradersMap.has(toId)) {
-          const tr = this.tradersMap.get(toId);
-          x2 = tr.x + 90;
-          y2 = tr.y;
-        } else {
-          return;
-        }
-
-        const my = y1 + (y2 - y1) / 2;
-
-        this.precomputedEdges.push({
-          fromId,
-          toId,
-          x1,
-          y1,
-          x2,
-          y2,
-          my,
-          minX: Math.min(x1, x2) - 10,
-          maxX: Math.max(x1, x2) + 10,
-          minY: Math.min(y1, y2) - 10,
-          maxY: Math.max(y1, y2) + 10
-        });
-      });
+    traderShortName(traderObj) {
+      if (!traderObj || !traderObj.name) return '';
+      return traderObj.name.split(' ')[0];
     }
 
     initCanvas() {
@@ -198,99 +179,294 @@
     }
 
     isTaskCompleted(taskId) {
-      return !!this.progress.completed[taskId];
+      return !!this.progress.completed[String(taskId)];
     }
 
     isTaskAvailable(taskId) {
-      if (this.isTaskCompleted(taskId)) return false;
-      const parentEdges = this.edges.filter(e => String(e.to_task_id) === String(taskId));
-      if (parentEdges.length === 0) return true;
+      const id = String(taskId);
+      if (this.isTaskCompleted(id)) return false;
+      const parents = this.parentsMap.get(id) || [];
+      if (parents.length === 0) return true;
+      return parents.every(pid => this.isTaskCompleted(pid));
+    }
 
-      return parentEdges.every(e => {
-        const fromId = String(e.from_task_id);
-        if (fromId.startsWith('trader:') || fromId.startsWith('section:')) {
-          return true;
+    getFilteredTasks({ ignoreSearch = false } = {}) {
+      return this.tasks.filter(t => {
+        const id = String(t.id);
+        if (this.filterTrader !== 'all' && t.trader !== this.filterTrader) return false;
+
+        if (this.filterMode !== 'all') {
+          const modes = t.modes || ['pvp', 'pve'];
+          if (!modes.includes(this.filterMode)) return false;
         }
-        return !!this.progress.completed[fromId];
+
+        if (this.onlyKappa && !t.is_kappa) return false;
+
+        const isDone = this.isTaskCompleted(id);
+        const isAvail = this.isTaskAvailable(id);
+
+        if (this.hideCompleted && isDone) return false;
+        if (this.filterStatus === 'available' && !isAvail) return false;
+        if (this.filterStatus === 'completed' && !isDone) return false;
+        if (this.filterStatus === 'locked' && (isDone || isAvail)) return false;
+
+        if (!ignoreSearch && this.searchQuery && this.subview === 'list') {
+          const q = this.searchQuery;
+          const matchTitle = (t.title || '').toLowerCase().includes(q);
+          const matchObj = (t.objectives || []).some(o => o.toLowerCase().includes(q));
+          if (!matchTitle && !matchObj) return false;
+        }
+
+        return true;
       });
     }
 
+    getRelatedChain(taskId) {
+      const id = String(taskId);
+      const set = new Set([id]);
+
+      // Walk upstream prerequisites
+      const upQueue = [id];
+      const upSeen = new Set([id]);
+      while (upQueue.length > 0) {
+        const cur = upQueue.shift();
+        const ps = this.parentsMap.get(cur) || [];
+        for (const p of ps) {
+          if (!upSeen.has(p)) {
+            upSeen.add(p);
+            set.add(p);
+            upQueue.push(p);
+          }
+        }
+      }
+
+      // Walk downstream unlocks
+      const downQueue = [id];
+      const downSeen = new Set([id]);
+      while (downQueue.length > 0) {
+        const cur = downQueue.shift();
+        const cs = this.childrenMap.get(cur) || [];
+        for (const c of cs) {
+          if (!downSeen.has(c)) {
+            downSeen.add(c);
+            set.add(c);
+            downQueue.push(c);
+          }
+        }
+      }
+
+      return set;
+    }
+
     toggleTaskCompleted(taskId) {
-      if (this.progress.completed[taskId]) {
-        delete this.progress.completed[taskId];
-        if (this.progress.objectives[taskId]) {
-          delete this.progress.objectives[taskId];
+      const id = String(taskId);
+      if (this.progress.completed[id]) {
+        delete this.progress.completed[id];
+        if (this.progress.objectives[id]) {
+          delete this.progress.objectives[id];
         }
       } else {
-        this.progress.completed[taskId] = true;
-        const task = this.tasksMap.get(taskId);
+        this.progress.completed[id] = true;
+        const task = this.tasksMap.get(id);
         if (task && task.objectives) {
-          if (!this.progress.objectives[taskId]) this.progress.objectives[taskId] = {};
+          if (!this.progress.objectives[id]) this.progress.objectives[id] = {};
           task.objectives.forEach((_, idx) => {
-            this.progress.objectives[taskId][idx] = true;
+            this.progress.objectives[id][idx] = true;
           });
         }
       }
       this.saveProgress();
-      this.updateViewNodes();
-      this.scheduleRender();
+
+      if (this.subview === 'tree') {
+        if (this.hideCompleted) {
+          this.renderTree({ fit: false });
+        } else {
+          this.updateTreeNodeStates();
+          this.scheduleRender();
+        }
+      } else {
+        this.renderList();
+      }
+
+      if (this.selectedTaskId === id) {
+        this.renderDrawerContent(id);
+      }
     }
 
     toggleObjective(taskId, objIdx) {
-      if (!this.progress.objectives[taskId]) {
-        this.progress.objectives[taskId] = {};
+      const id = String(taskId);
+      if (!this.progress.objectives[id]) {
+        this.progress.objectives[id] = {};
       }
-      const current = !!this.progress.objectives[taskId][objIdx];
-      this.progress.objectives[taskId][objIdx] = !current;
+      this.progress.objectives[id][objIdx] = !this.progress.objectives[id][objIdx];
 
-      const task = this.tasksMap.get(taskId);
-      if (task && task.objectives) {
-        const allDone = task.objectives.every((_, idx) => !!this.progress.objectives[taskId][idx]);
+      const task = this.tasksMap.get(id);
+      if (task && task.objectives && task.objectives.length > 0) {
+        const allDone = task.objectives.every((_, idx) => !!this.progress.objectives[id][idx]);
         if (allDone) {
-          this.progress.completed[taskId] = true;
+          this.progress.completed[id] = true;
         } else {
-          delete this.progress.completed[taskId];
+          delete this.progress.completed[id];
         }
       }
       this.saveProgress();
-      this.updateViewNodes();
-      this.scheduleRender();
+      if (this.subview === 'tree') {
+        this.updateTreeNodeStates();
+        this.scheduleRender();
+      } else {
+        this.renderList();
+      }
+      if (this.selectedTaskId === id) {
+        this.renderDrawerContent(id);
+      }
+    }
+
+    buildTraderTabs() {
+      const bar = document.getElementById('task-trader-tabs');
+      if (!bar) return;
+      bar.innerHTML = '';
+
+      const makeTab = (value, label, avatar) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'trader-tab-btn' + (this.filterTrader === value ? ' is-active' : '');
+        btn.dataset.traderTab = value;
+        btn.innerHTML = `
+          ${avatar ? `<img src="${avatar}" alt="" onerror="this.style.display='none'">` : '<span class="trader-tab-all-ico">🌐</span>'}
+          <span class="trader-tab-name">${label}</span>
+          <span class="trader-tab-count" data-trader-count="${value}">0/0</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.setTrader(value);
+        });
+        return btn;
+      };
+
+      this.tradersList.forEach(tr => {
+        const shortName = this.traderShortName(tr);
+        bar.appendChild(makeTab(shortName, shortName, tr.avatar));
+      });
+      bar.appendChild(makeTab('all', '全部商人', ''));
+
+      this.updateTraderTabCounts();
+    }
+
+    updateTraderTabCounts() {
+      const counts = new Map();
+      const total = { done: 0, all: 0 };
+
+      this.tasks.forEach(t => {
+        if (this.filterMode !== 'all' && !(t.modes || ['pvp', 'pve']).includes(this.filterMode)) return;
+        if (this.onlyKappa && !t.is_kappa) return;
+        const tr = t.trader;
+        if (!counts.has(tr)) counts.set(tr, { done: 0, all: 0 });
+        const c = counts.get(tr);
+        c.all += 1;
+        total.all += 1;
+        if (this.isTaskCompleted(t.id)) {
+          c.done += 1;
+          total.done += 1;
+        }
+      });
+
+      document.querySelectorAll('[data-trader-count]').forEach(el => {
+        const key = el.dataset.traderCount;
+        const c = key === 'all' ? total : (counts.get(key) || { done: 0, all: 0 });
+        el.textContent = `${c.done}/${c.all}`;
+      });
+    }
+
+    setTrader(traderShort, { fit = true } = {}) {
+      this.filterTrader = traderShort;
+      const sel = document.getElementById('task-filter-trader');
+      if (sel) sel.value = traderShort;
+
+      document.querySelectorAll('[data-trader-tab]').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.traderTab === traderShort);
+      });
+
+      this.closeDrawer();
+      this.hoveredTaskId = null;
+      this.relatedSet.clear();
+      this.render({ fit });
     }
 
     bindEvents() {
-      // Subview toggles (Tree vs List)
+      if (this.eventsBound) return;
+      this.eventsBound = true;
+
+      // Subview toggles
       document.querySelectorAll('[data-task-subview]').forEach(btn => {
         btn.addEventListener('click', () => {
           document.querySelectorAll('[data-task-subview]').forEach(b => b.classList.remove('is-active'));
           btn.classList.add('is-active');
           this.subview = btn.dataset.taskSubview;
-          this.render();
+          this.render({ fit: true });
         });
       });
 
-      // Filter Trader
+      // Mode pills
+      document.querySelectorAll('[data-task-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-task-mode]').forEach(b => b.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          this.filterMode = btn.dataset.taskMode;
+          this.updateTraderTabCounts();
+          this.render({ fit: true });
+        });
+      });
+
+      // Hidden select (Command Palette compatibility)
       const traderSelect = document.getElementById('task-filter-trader');
       if (traderSelect) {
         traderSelect.addEventListener('change', (e) => {
-          this.filterTrader = e.target.value;
-          if (this.subview === 'tree') {
-            this.applyTraderFilterToTree(this.filterTrader);
-          } else {
-            this.renderList();
-          }
+          this.setTrader(e.target.value, { fit: true });
         });
       }
 
-      // Filter Status
+      // Status select
       const statusSelect = document.getElementById('task-filter-status');
       if (statusSelect) {
         statusSelect.addEventListener('change', (e) => {
           this.filterStatus = e.target.value;
-          this.render();
+          this.render({ fit: true });
         });
       }
 
-      // Search Box
+      // Kappa chip
+      const kappaBtn = document.getElementById('task-kappa-toggle');
+      if (kappaBtn) {
+        kappaBtn.addEventListener('click', () => {
+          this.onlyKappa = !this.onlyKappa;
+          kappaBtn.classList.toggle('is-active', this.onlyKappa);
+          this.updateTraderTabCounts();
+          this.render({ fit: true });
+        });
+      }
+
+      // Hide completed chip
+      const hideDoneBtn = document.getElementById('task-hide-completed-toggle');
+      if (hideDoneBtn) {
+        hideDoneBtn.addEventListener('click', () => {
+          this.hideCompleted = !this.hideCompleted;
+          hideDoneBtn.classList.toggle('is-active', this.hideCompleted);
+          this.render({ fit: true });
+        });
+      }
+
+      // Compact card chip
+      const compactBtn = document.getElementById('task-compact-toggle');
+      if (compactBtn) {
+        compactBtn.addEventListener('click', () => {
+          this.compactMode = !this.compactMode;
+          compactBtn.classList.toggle('is-active', this.compactMode);
+          if (this.subview === 'tree') {
+            this.renderTree({ fit: true });
+          }
+        });
+      }
+
+      // Search box
       const searchInput = document.getElementById('task-search-input');
       if (searchInput) {
         searchInput.addEventListener('input', (e) => {
@@ -303,28 +479,28 @@
         });
       }
 
-      // Reset Viewport Button
+      // Zoom & Reset (Fit View)
       const resetBtn = document.getElementById('task-tree-reset-btn');
-      if (resetBtn) {
-        resetBtn.addEventListener('click', () => {
-          this.scale = 0.55;
-          this.tx = 120;
-          this.ty = 80;
-          this.scheduleRender();
-        });
-      }
-
-      // Zoom Controls
+      if (resetBtn) resetBtn.addEventListener('click', () => this.fitView());
       const zoomIn = document.getElementById('task-zoom-in');
       const zoomOut = document.getElementById('task-zoom-out');
-      if (zoomIn) zoomIn.addEventListener('click', () => this.zoom(1.25));
-      if (zoomOut) zoomOut.addEventListener('click', () => this.zoom(0.8));
+      if (zoomIn) zoomIn.addEventListener('click', () => this.zoom(1.22));
+      if (zoomOut) zoomOut.addEventListener('click', () => this.zoom(0.82));
 
-      // Pan & Zoom on Viewport
+      // Drawer close
+      const drawerClose = document.getElementById('drawer-close-btn');
+      if (drawerClose) drawerClose.addEventListener('click', () => this.closeDrawer());
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && this.selectedTaskId) {
+          this.closeDrawer();
+        }
+      });
+
+      // Pan & Wheel Zoom
       const viewport = document.getElementById('task-tree-viewport');
       if (viewport) {
         viewport.addEventListener('mousedown', (e) => {
-          if (e.target.closest('.task-tree-node-task') || e.target.closest('button')) return;
+          if (e.target.closest('.tt-card') || e.target.closest('button')) return;
           this.isPanning = true;
           viewport.classList.add('is-panning');
           this.startX = e.clientX - this.tx;
@@ -346,15 +522,14 @@
           }
         });
 
-        // Wheel Zoom centered on cursor
         viewport.addEventListener('wheel', (e) => {
           e.preventDefault();
-          const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
+          const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
           const rect = viewport.getBoundingClientRect();
           const mouseX = e.clientX - rect.left;
           const mouseY = e.clientY - rect.top;
 
-          const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.12), 2.0);
+          const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.16), 2.0);
           this.tx = mouseX - (mouseX - this.tx) * (newScale / this.scale);
           this.ty = mouseY - (mouseY - this.ty) * (newScale / this.scale);
           this.scale = newScale;
@@ -365,13 +540,250 @@
 
     zoom(factor) {
       const vw = this.viewW || 1200;
-      const vh = this.viewH || 800;
+      const vh = this.viewH || 700;
       const cx = vw / 2;
       const cy = vh / 2;
-      const newScale = Math.min(Math.max(this.scale * factor, 0.12), 2.0);
+      const newScale = Math.min(Math.max(this.scale * factor, 0.16), 2.0);
       this.tx = cx - (cx - this.tx) * (newScale / this.scale);
       this.ty = cy - (cy - this.ty) * (newScale / this.scale);
       this.scale = newScale;
+      this.scheduleRender();
+    }
+
+    computeDynamicLayout(tasksToLayout) {
+      const W = this.compactMode ? CARD_W_COMPACT : CARD_W_DETAIL;
+      const H = this.compactMode ? CARD_H_COMPACT : CARD_H_DETAIL;
+      const COL_GAP = 26;
+      const ROW_GAP = 56;
+      const MAX_COLS = this.filterTrader === 'all' ? 4 : 6;
+      const TRADER_GAP = 140;
+
+      this.layoutPos.clear();
+      this.layoutEdges = [];
+      this.layerLabels = [];
+
+      const presentIds = new Set(tasksToLayout.map(t => String(t.id)));
+
+      // Determine trader order
+      const byTrader = new Map();
+      tasksToLayout.forEach(t => {
+        if (!byTrader.has(t.trader)) byTrader.set(t.trader, []);
+        byTrader.get(t.trader).push(t);
+      });
+
+      const traderOrder = this.tradersList.map(tr => this.traderShortName(tr));
+      byTrader.forEach((_, k) => {
+        if (!traderOrder.includes(k)) traderOrder.push(k);
+      });
+
+      let cursorX = 48;
+
+      traderOrder.forEach(trName => {
+        const group = byTrader.get(trName);
+        if (!group || group.length === 0) return;
+
+        // Topological depth within visible subgraph
+        const depth = new Map();
+        const visiting = new Set();
+
+        const getDepth = (id) => {
+          if (depth.has(id)) return depth.get(id);
+          if (visiting.has(id)) return 0;
+          visiting.add(id);
+          const ps = (this.parentsMap.get(id) || []).filter(p => presentIds.has(p) && this.tasksMap.get(p).trader === trName);
+          const d = ps.length === 0 ? 0 : Math.max(...ps.map(getDepth)) + 1;
+          visiting.delete(id);
+          depth.set(id, d);
+          return d;
+        };
+
+        group.forEach(t => getDepth(String(t.id)));
+
+        // Split into connected chains vs standalone tasks (tasks with NO edges inside visible group)
+        const hasEdgeInGroup = new Set();
+        group.forEach(t => {
+          const id = String(t.id);
+          const ps = (this.parentsMap.get(id) || []).filter(p => presentIds.has(p) && this.tasksMap.get(p).trader === trName);
+          const cs = (this.childrenMap.get(id) || []).filter(c => presentIds.has(c) && this.tasksMap.get(c).trader === trName);
+          if (ps.length > 0 || cs.length > 0) hasEdgeInGroup.add(id);
+        });
+
+        const chainTasks = group.filter(t => hasEdgeInGroup.has(String(t.id)));
+        const soloTasks = group.filter(t => !hasEdgeInGroup.has(String(t.id)));
+
+        let maxBlockW = W;
+        let yCursor = this.filterTrader === 'all' ? 110 : 54;
+
+        // Place trader header label when showing multiple traders
+        if (this.filterTrader === 'all') {
+          this.layerLabels.push({
+            type: 'trader-head',
+            trader: trName,
+            text: trName,
+            x: cursorX,
+            y: 34,
+            w: 220
+          });
+        }
+
+        // Section A: Connected Prerequisite Chains (clean layered DAG with barycenter sort)
+        if (chainTasks.length > 0) {
+          if (this.filterTrader !== 'all') {
+            this.layerLabels.push({
+              type: 'section',
+              text: `🔗 任务依赖链 (${chainTasks.length})`,
+              x: cursorX,
+              y: yCursor - 34
+            });
+          }
+
+          const layers = new Map();
+          chainTasks.forEach(t => {
+            const d = depth.get(String(t.id)) || 0;
+            if (!layers.has(d)) layers.set(d, []);
+            layers.get(d).push(t);
+          });
+
+          const sortedDepths = [...layers.keys()].sort((a, b) => a - b);
+          const colIndex = new Map();
+
+          sortedDepths.forEach(d => {
+            const arr = layers.get(d);
+            // Barycenter sort by parent positions to minimize line crossings
+            arr.sort((a, b) => {
+              const pa = (this.parentsMap.get(String(a.id)) || []).filter(p => colIndex.has(p));
+              const pb = (this.parentsMap.get(String(b.id)) || []).filter(p => colIndex.has(p));
+              const ba = pa.length ? pa.reduce((s, p) => s + colIndex.get(p), 0) / pa.length : 999;
+              const bb = pb.length ? pb.reduce((s, p) => s + colIndex.get(p), 0) / pb.length : 999;
+              if (ba !== bb) return ba - bb;
+              const la = this.parseLevelNum(a.level);
+              const lb = this.parseLevelNum(b.level);
+              if (la !== lb) return la - lb;
+              return (b.is_kappa ? 1 : 0) - (a.is_kappa ? 1 : 0) || a.title.localeCompare(b.title);
+            });
+
+            const colsUsed = Math.min(arr.length, MAX_COLS);
+            maxBlockW = Math.max(maxBlockW, colsUsed * (W + COL_GAP) - COL_GAP);
+
+            arr.forEach((t, idx) => {
+              const col = idx % MAX_COLS;
+              const subRow = Math.floor(idx / MAX_COLS);
+              const id = String(t.id);
+              colIndex.set(id, col);
+              this.layoutPos.set(id, {
+                x: cursorX + col * (W + COL_GAP),
+                y: yCursor + subRow * (H + 22),
+                w: W,
+                h: H
+              });
+            });
+
+            const rowsUsed = Math.ceil(arr.length / MAX_COLS);
+            yCursor += rowsUsed * (H + 22) + (ROW_GAP - 22);
+          });
+
+          yCursor += 28;
+        }
+
+        // Section B: Standalone / Independent Tasks (compact clean grid below — ZERO crossing lines!)
+        if (soloTasks.length > 0) {
+          soloTasks.sort((a, b) => {
+            if (!!a.is_event !== !!b.is_event) return a.is_event ? -1 : 1;
+            const la = this.parseLevelNum(a.level);
+            const lb = this.parseLevelNum(b.level);
+            if (la !== lb) return la - lb;
+            return (b.is_kappa ? 1 : 0) - (a.is_kappa ? 1 : 0) || a.title.localeCompare(b.title);
+          });
+
+          const soloCols = Math.min(soloTasks.length, Math.max(MAX_COLS, this.filterTrader === 'all' ? 4 : 6));
+          maxBlockW = Math.max(maxBlockW, soloCols * (W + COL_GAP) - COL_GAP);
+
+          if (this.filterTrader !== 'all') {
+            this.layerLabels.push({
+              type: 'section',
+              text: `📌 独立任务 (${soloTasks.length})`,
+              x: cursorX,
+              y: yCursor - 2
+            });
+            yCursor += 30;
+          }
+
+          soloTasks.forEach((t, idx) => {
+            const col = idx % soloCols;
+            const row = Math.floor(idx / soloCols);
+            this.layoutPos.set(String(t.id), {
+              x: cursorX + col * (W + COL_GAP),
+              y: yCursor + row * (H + 16),
+              w: W,
+              h: H
+            });
+          });
+        }
+
+        // Center each chain layer horizontally within this trader block for symmetry
+        cursorX += maxBlockW + TRADER_GAP;
+      });
+
+      // Compute visible smooth edges
+      this.edges.forEach(e => {
+        const fromId = String(e.from_task_id);
+        const toId = String(e.to_task_id);
+        const p1 = this.layoutPos.get(fromId);
+        const p2 = this.layoutPos.get(toId);
+        if (!p1 || !p2) return;
+        const x1 = p1.x + p1.w / 2;
+        const y1 = p1.y + p1.h;
+        const x2 = p2.x + p2.w / 2;
+        const y2 = p2.y;
+        this.layoutEdges.push({
+          fromId,
+          toId,
+          x1,
+          y1,
+          x2,
+          y2,
+          minX: Math.min(x1, x2) - 40,
+          maxX: Math.max(x1, x2) + 40,
+          minY: Math.min(y1, y2) - 40,
+          maxY: Math.max(y1, y2) + 40
+        });
+      });
+    }
+
+    fitView() {
+      this.resizeCanvas();
+      if (this.layoutPos.size === 0) {
+        this.scale = 1;
+        this.tx = 40;
+        this.ty = 40;
+        this.scheduleRender();
+        return;
+      }
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      this.layoutPos.forEach(pos => {
+        minX = Math.min(minX, pos.x);
+        minY = Math.min(minY, pos.y);
+        maxX = Math.max(maxX, pos.x + pos.w);
+        maxY = Math.max(maxY, pos.y + pos.h);
+      });
+      minY -= 44;
+
+      const contentW = Math.max(100, maxX - minX);
+      const contentH = Math.max(100, maxY - minY);
+      const vw = this.viewW || 1200;
+      const vh = this.viewH || 700;
+      const pad = 42;
+
+      const scaleX = (vw - pad * 2) / contentW;
+      const scaleY = (vh - pad * 2) / contentH;
+      // Prefer crisp readable zoom; don't shrink giant "all" view unreadable tiny
+      const fitScale = Math.min(scaleX, scaleY, 1.0);
+      this.scale = this.filterTrader === 'all' ? Math.max(0.45, fitScale) : Math.max(0.32, fitScale);
+
+      const usedW = contentW * this.scale;
+      this.tx = usedW < vw ? (vw - usedW) / 2 - minX * this.scale : pad - minX * this.scale;
+      this.ty = pad - minY * this.scale;
       this.scheduleRender();
     }
 
@@ -381,7 +793,6 @@
         this.rafId = null;
         this.applyTransform();
         this.drawCanvasEdges();
-        this.cullNodes();
       });
     }
 
@@ -394,451 +805,441 @@
 
     drawCanvasEdges() {
       if (!this.ctx || !this.canvas) return;
-
       const ctx = this.ctx;
-      const w = this.canvas.width;
-      const h = this.canvas.height;
-      ctx.clearRect(0, 0, w, h);
+      ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+      if (this.layoutEdges.length === 0) return;
 
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
       ctx.translate(this.tx, this.ty);
       ctx.scale(this.scale, this.scale);
 
-      // Visible Bounding Box in World Coordinates
       const margin = 200;
       const vx1 = (-this.tx) / this.scale - margin;
       const vy1 = (-this.ty) / this.scale - margin;
       const vx2 = (this.viewW - this.tx) / this.scale + margin;
       const vy2 = (this.viewH - this.ty) / this.scale + margin;
 
-      // Group paths by stroke style for single-draw-call performance
-      const pathsCompleted = [];
-      const pathsActive = [];
-      const pathsLocked = [];
+      const hasFocus = this.relatedSet.size > 0;
 
-      const currentFilter = this.filterTrader;
-
-      for (let i = 0; i < this.precomputedEdges.length; i++) {
-        const edge = this.precomputedEdges[i];
-
-        // Viewport culling for edge
-        if (edge.maxX < vx1 || edge.minX > vx2 || edge.maxY < vy1 || edge.minY > vy2) {
-          continue;
-        }
-
-        // Trader filter culling
-        if (currentFilter !== 'all') {
-          const fromTask = this.tasksMap.get(edge.fromId);
-          const toTask = this.tasksMap.get(edge.toId);
-          if ((fromTask && fromTask.trader !== currentFilter) && (toTask && toTask.trader !== currentFilter)) {
-            continue;
+      const drawEdgeList = (list, color, width, arrowSize = 6) => {
+        if (list.length === 0) return;
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          const dy = Math.max(32, Math.abs(e.y2 - e.y1) * 0.48);
+          ctx.moveTo(e.x1, e.y1);
+          if (e.y2 >= e.y1) {
+            ctx.bezierCurveTo(e.x1, e.y1 + dy, e.x2, e.y2 - dy, e.x2, e.y2);
+          } else {
+            // Back/cross-layer edge gentle side arc
+            const offset = e.x2 >= e.x1 ? 60 : -60;
+            ctx.bezierCurveTo(e.x1 + offset, e.y1 + 40, e.x2 + offset, e.y2 - 40, e.x2, e.y2);
           }
         }
+        ctx.stroke();
 
-        const fromDone = this.isTaskCompleted(edge.fromId);
-        const toDone = this.isTaskCompleted(edge.toId);
+        // Subtle arrowheads on target top edge
+        if (arrowSize > 0) {
+          ctx.beginPath();
+          ctx.fillStyle = color;
+          for (let i = 0; i < list.length; i++) {
+            const e = list[i];
+            ctx.moveTo(e.x2, e.y2);
+            ctx.lineTo(e.x2 - arrowSize * 0.7, e.y2 - arrowSize);
+            ctx.lineTo(e.x2 + arrowSize * 0.7, e.y2 - arrowSize);
+            ctx.closePath();
+          }
+          ctx.fill();
+        }
+      };
 
-        if (fromDone && toDone) {
-          pathsCompleted.push(edge);
+      const mutedEdges = [];
+      const activeEdges = [];
+      const doneEdges = [];
+      const focusEdges = [];
+
+      for (let i = 0; i < this.layoutEdges.length; i++) {
+        const e = this.layoutEdges[i];
+        if (e.maxX < vx1 || e.minX > vx2 || e.maxY < vy1 || e.minY > vy2) continue;
+
+        const isFocusedEdge = hasFocus && this.relatedSet.has(e.fromId) && this.relatedSet.has(e.toId);
+        if (isFocusedEdge) {
+          focusEdges.push(e);
+          continue;
+        }
+        const fromDone = this.isTaskCompleted(e.fromId);
+        const toDone = this.isTaskCompleted(e.toId);
+        if (hasFocus) {
+          mutedEdges.push(e);
+        } else if (fromDone && toDone) {
+          doneEdges.push(e);
         } else if (fromDone && !toDone) {
-          pathsActive.push(edge);
+          activeEdges.push(e);
         } else {
-          pathsLocked.push(edge);
+          mutedEdges.push(e);
         }
       }
 
-      // 1. Draw Locked Paths (Dark Charcoal Gray)
-      if (pathsLocked.length > 0) {
-        ctx.beginPath();
-        ctx.strokeStyle = '#272a2e';
-        ctx.lineWidth = 1.8;
-        for (let i = 0; i < pathsLocked.length; i++) {
-          const e = pathsLocked[i];
-          ctx.moveTo(e.x1, e.y1);
-          ctx.lineTo(e.x1, e.my);
-          ctx.lineTo(e.x2, e.my);
-          ctx.lineTo(e.x2, e.y2);
-        }
-        ctx.stroke();
-      }
-
-      // 2. Draw Active/Available Paths (Warm Amber Gold)
-      if (pathsActive.length > 0) {
-        ctx.beginPath();
-        ctx.strokeStyle = '#d97706';
-        ctx.lineWidth = 2.4;
-        for (let i = 0; i < pathsActive.length; i++) {
-          const e = pathsActive[i];
-          ctx.moveTo(e.x1, e.y1);
-          ctx.lineTo(e.x1, e.my);
-          ctx.lineTo(e.x2, e.my);
-          ctx.lineTo(e.x2, e.y2);
-        }
-        ctx.stroke();
-      }
-
-      // 3. Draw Completed Paths (Emerald Green)
-      if (pathsCompleted.length > 0) {
-        ctx.beginPath();
-        ctx.strokeStyle = '#10b981';
-        ctx.lineWidth = 2.0;
-        for (let i = 0; i < pathsCompleted.length; i++) {
-          const e = pathsCompleted[i];
-          ctx.moveTo(e.x1, e.y1);
-          ctx.lineTo(e.x1, e.my);
-          ctx.lineTo(e.x2, e.my);
-          ctx.lineTo(e.x2, e.y2);
-        }
-        ctx.stroke();
-      }
+      drawEdgeList(mutedEdges, hasFocus ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.24)', 1.5, hasFocus ? 0 : 4.5);
+      drawEdgeList(activeEdges, 'rgba(245, 158, 11, 0.65)', 2.2, 5.5);
+      drawEdgeList(doneEdges, 'rgba(16, 185, 129, 0.55)', 2.0, 5.0);
+      drawEdgeList(focusEdges, '#f59e0b', 3.0, 6.5);
 
       ctx.restore();
     }
 
-    cullNodes() {
-      // Visible World Coordinates Bounding Box
-      const margin = 350;
-      const vx1 = (-this.tx) / this.scale - margin;
-      const vy1 = (-this.ty) / this.scale - margin;
-      const vx2 = (this.viewW - this.tx) / this.scale + margin;
-      const vy2 = (this.viewH - this.ty) / this.scale + margin;
-
-      const currentTrader = this.filterTrader;
-      const currentStatus = this.filterStatus;
-
-      // 1. Cull Task Nodes
-      for (let i = 0; i < this.tasks.length; i++) {
-        const task = this.tasks[i];
-        const el = this.nodeElements.get(task.id);
-        if (!el) continue;
-
-        // Trader Filter
-        if (currentTrader !== 'all' && task.trader !== currentTrader) {
-          el.classList.add('is-filtered-out');
-          continue;
-        } else {
-          el.classList.remove('is-filtered-out');
-        }
-
-        // Status Filter
-        if (currentStatus !== 'all') {
-          const isDone = this.isTaskCompleted(task.id);
-          const isAvail = this.isTaskAvailable(task.id);
-          if (currentStatus === 'available' && !isAvail) {
-            el.classList.add('is-filtered-out');
-            continue;
-          }
-          if (currentStatus === 'completed' && !isDone) {
-            el.classList.add('is-filtered-out');
-            continue;
-          }
-          if (currentStatus === 'locked' && (isDone || isAvail)) {
-            el.classList.add('is-filtered-out');
-            continue;
-          }
-        }
-
-        // Viewport Intersection Check
-        const x = task.base_x;
-        const y = task.base_y;
-        const isOffscreen = (x + 260 < vx1 || x > vx2 || y + 180 < vy1 || y > vy2);
-
-        el.classList.toggle('is-culled', isOffscreen);
-      }
-
-      // 2. Cull Section Nodes
-      for (let i = 0; i < this.sectionsList.length; i++) {
-        const s = this.sectionsList[i];
-        const el = this.sectionElements.get(s.key);
-        if (!el) continue;
-        const isOffscreen = (s.x + 150 < vx1 || s.x > vx2 || s.y + 40 < vy1 || s.y > vy2);
-        el.classList.toggle('is-culled', isOffscreen);
-      }
-
-      // 3. Cull Trader Nodes
-      for (let i = 0; i < this.tradersList.length; i++) {
-        const tr = this.tradersList[i];
-        const el = this.traderElements.get(tr.key);
-        if (!el) continue;
-        const isOffscreen = (tr.x + 200 < vx1 || tr.x > vx2 || tr.y + 70 < vy1 || tr.y > vy2);
-        el.classList.toggle('is-culled', isOffscreen);
-      }
-    }
-
-    applyTraderFilterToTree(traderName) {
-      if (traderName === 'all') {
-        this.scheduleRender();
-        return;
-      }
-
-      // Find first task or trader node of this trader to jump to
-      const trader = this.tradersList.find(t => t.name.includes(traderName) || t.name === traderName);
-      if (trader) {
-        this.focusCoordinates(trader.x, trader.y + 150);
-      } else {
-        const task = this.tasks.find(t => t.trader === traderName);
-        if (task) {
-          this.focusCoordinates(task.base_x, task.base_y);
-        }
-      }
-    }
-
-    highlightSearchTree(query) {
-      if (!query) {
-        document.querySelectorAll('.task-tree-node-task').forEach(n => n.classList.remove('is-highlighted'));
-        this.scheduleRender();
-        return;
-      }
-
-      let firstMatch = null;
-      for (let i = 0; i < this.tasks.length; i++) {
-        const task = this.tasks[i];
-        const el = this.nodeElements.get(task.id);
-        const match = (task.title || '').toLowerCase().includes(query);
-
-        if (el) {
-          el.classList.toggle('is-highlighted', match);
-        }
-        if (match && !firstMatch) {
-          firstMatch = task;
-        }
-      }
-
-      if (firstMatch) {
-        this.focusCoordinates(firstMatch.base_x, firstMatch.base_y);
-      }
-    }
-
-    focusCoordinates(x, y) {
-      const vw = this.viewW || 1200;
-      const vh = this.viewH || 800;
-      this.scale = 0.65;
-      this.tx = vw / 2 - (x + 130) * this.scale;
-      this.ty = vh / 2 - (y + 80) * this.scale;
-      this.scheduleRender();
-    }
-
-    render() {
+    render({ fit = false } = {}) {
       const treeView = document.getElementById('task-tree-shell');
       const listView = document.getElementById('task-list-view');
 
       if (this.subview === 'tree') {
         if (treeView) treeView.style.display = 'block';
         if (listView) listView.style.display = 'none';
-        this.renderTree();
+        this.renderTree({ fit });
       } else {
         if (treeView) treeView.style.display = 'none';
         if (listView) listView.style.display = 'block';
+        this.closeDrawer();
         this.renderList();
       }
       this.updateStats();
     }
 
-    renderTree() {
+    renderTree({ fit = false } = {}) {
       const world = document.getElementById('task-tree-world');
       if (!world) return;
 
-      this.resizeCanvas();
+      this.visibleTasks = this.getFilteredTasks({ ignoreSearch: true });
+      this.computeDynamicLayout(this.visibleTasks);
 
-      if (!this.treeBuilt) {
-        this.buildTreeDOM(world);
-        this.buildTraderJumpBar();
-        this.treeBuilt = true;
-      }
-
-      this.updateViewNodes();
-      this.scheduleRender();
-    }
-
-    buildTraderJumpBar() {
-      const bar = document.getElementById('task-tree-trader-jump');
-      if (!bar) return;
-      bar.innerHTML = '';
-
-      this.tradersList.forEach(trader => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'trader-jump-btn';
-        const displayName = trader.name.split(' ')[0];
-        btn.innerHTML = `<img src="${trader.avatar}" onerror="this.style.display='none'"><span>${displayName}</span>`;
-        btn.title = trader.name;
-        btn.addEventListener('click', () => {
-          this.focusCoordinates(trader.x, trader.y + 150);
-        });
-        bar.appendChild(btn);
-      });
-    }
-
-    buildTreeDOM(world) {
       world.innerHTML = '';
       this.nodeElements.clear();
-      this.sectionElements.clear();
-      this.traderElements.clear();
+
+      if (this.visibleTasks.length === 0) {
+        world.innerHTML = `<div style="position:absolute;left:120px;top:120px;color:#8b949e;font-size:15px;">当前筛选条件下暂无任务，试试切换状态或取消「仅 Kappa」筛选。</div>`;
+        this.drawCanvasEdges();
+        return;
+      }
 
       const frag = document.createDocumentFragment();
 
-      // 1. Trader Header Nodes
-      this.tradersList.forEach(trader => {
-        const el = document.createElement('div');
-        el.className = 'task-tree-node task-tree-node-trader';
-        el.style.left = `${trader.x}px`;
-        el.style.top = `${trader.y}px`;
-        el.innerHTML = `
-          <img src="${trader.avatar}" alt="${trader.name}" onerror="this.style.display='none'">
-          <strong>${trader.name}</strong>
-        `;
-        frag.appendChild(el);
-        this.traderElements.set(trader.key, el);
+      // Section / Trader group headers
+      this.layerLabels.forEach(lbl => {
+        const div = document.createElement('div');
+        div.className = lbl.type === 'trader-head' ? 'tt-trader-head' : 'tt-section-label';
+        div.style.left = `${lbl.x}px`;
+        div.style.top = `${lbl.y}px`;
+        div.textContent = lbl.text;
+        frag.appendChild(div);
       });
 
-      // 2. Section Nodes (LL1, LL2, Core)
-      this.sectionsList.forEach(sec => {
+      // Task cards
+      this.visibleTasks.forEach(task => {
+        const id = String(task.id);
+        const pos = this.layoutPos.get(id);
+        if (!pos) return;
+
+        const isDone = this.isTaskCompleted(id);
+        const isAvail = this.isTaskAvailable(id);
         const el = document.createElement('div');
-        el.className = 'task-tree-node task-tree-node-section';
-        el.style.left = `${sec.x}px`;
-        el.style.top = `${sec.y}px`;
-        el.innerHTML = `<span>${sec.label}</span>`;
-        frag.appendChild(el);
-        this.sectionElements.set(sec.key, el);
-      });
+        el.className = 'tt-card' +
+          (this.compactMode ? ' is-compact' : ' is-detailed') +
+          (isDone ? ' is-completed' : isAvail ? ' is-available' : ' is-locked') +
+          (task.is_event ? ' is-event' : '') +
+          (this.selectedTaskId === id ? ' is-selected' : '');
 
-      // 3. Task Nodes (602 cards)
-      this.tasks.forEach(task => {
-        const el = document.createElement('div');
-        el.className = 'task-tree-node task-tree-node-task';
-        el.id = `tree-node-${task.id}`;
-        el.dataset.taskId = task.id;
-        el.dataset.title = task.title;
-        el.style.left = `${task.base_x}px`;
-        el.style.top = `${task.base_y}px`;
-        el.style.width = '260px';
+        el.id = `tree-node-${id}`;
+        el.dataset.taskId = id;
+        el.style.left = `${pos.x}px`;
+        el.style.top = `${pos.y}px`;
+        el.style.width = `${pos.w}px`;
+        el.style.height = `${pos.h}px`;
 
-        const objectivesHtml = (task.objectives || [])
-          .map((obj, idx) => `<div class="task-tree-objective" data-obj-idx="${idx}">${obj}</div>`)
-          .join('');
-
-        const mapBtnHtml = '';
+        const objCount = (task.objectives || []).length;
+        const objectivesHtml = !this.compactMode
+          ? `<div class="tt-card-objs">${(task.objectives || []).slice(0, 3).map(o => `<div class="tt-obj-line">${o}</div>`).join('')}${objCount > 3 ? `<div class="tt-obj-more">+ 还有 ${objCount - 3} 项…</div>` : ''}</div>`
+          : '';
 
         el.innerHTML = `
-          <div class="task-tree-card-top">
-            <strong class="task-tree-title" title="${task.title}">${task.title}</strong>
-            <div class="task-tree-meta">
-              ${task.is_kappa ? '<span class="task-tree-kappa-tag" title="3x4 Kappa必需任务">🏆 Kappa</span>' : ''}
-              <span class="task-tree-level">${task.level || 'Lv.1'}</span>
-              <img class="task-tree-trader-avatar" src="${task.trader_avatar}" alt="${task.trader}" onerror="this.style.display='none'">
+          <div class="tt-card-accent"></div>
+          <div class="tt-card-main">
+            <div class="tt-card-row1">
+              <span class="tt-card-title" title="${task.title}">${task.title}</span>
+              <button type="button" class="tt-check-btn ${isDone ? 'is-done' : ''}" data-complete-btn="${id}" title="${isDone ? '取消完成' : '标记完成'}">${isDone ? '✓' : ''}</button>
             </div>
-          </div>
-          <div class="task-tree-objectives">${objectivesHtml}</div>
-          <div class="task-tree-card-footer">
-            <button type="button" class="task-tree-complete-btn" data-complete-btn="${task.id}">标记完成</button>
-            
+            <div class="tt-card-row2">
+              <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
+              ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">Kappa</span>' : ''}
+              ${task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : ''}
+              ${objCount > 0 ? `<span class="tt-meta-count">${objCount} 目标</span>` : ''}
+            </div>
+            ${objectivesHtml}
           </div>
         `;
 
+        // Hover dependency highlight
+        el.addEventListener('mouseenter', () => {
+          this.hoveredTaskId = id;
+          this.applyFocusChain(id);
+        });
+        el.addEventListener('mouseleave', () => {
+          this.hoveredTaskId = null;
+          this.applyFocusChain(this.selectedTaskId);
+        });
+
         frag.appendChild(el);
-        this.nodeElements.set(task.id, el);
+        this.nodeElements.set(id, el);
       });
 
       world.appendChild(frag);
 
-      // Event delegation for complete & map button clicks
-      world.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-complete-btn]');
-        if (btn) {
+      // Event delegation inside world
+      world.onclick = (e) => {
+        const chkBtn = e.target.closest('[data-complete-btn]');
+        if (chkBtn) {
           e.stopPropagation();
-          this.toggleTaskCompleted(btn.dataset.completeBtn);
+          this.toggleTaskCompleted(chkBtn.dataset.completeBtn);
           return;
         }
-
-        const mapBtn = e.target.closest('[data-task-map-btn]');
-        if (mapBtn) {
+        const card = e.target.closest('.tt-card');
+        if (card) {
           e.stopPropagation();
-          const tid = mapBtn.dataset.taskMapBtn;
-          const links = this.taskMapLinks[tid];
-          if (links && links.length > 0) {
-            const first = links[0];
-            if (window.app && window.app.switchTab) {
-              window.app.switchTab('view-map');
-              if (window.app.mapViewer) {
-                window.app.mapViewer.focusMarker(first.mapId, first.floor, first.markerId, first.x, first.y);
-              }
-            }
-          }
+          this.openDrawer(card.dataset.taskId);
+        }
+      };
+
+      if (this.searchQuery) {
+        this.highlightSearchTree(this.searchQuery, { autoPan: false });
+      }
+      if (this.selectedTaskId && this.nodeElements.has(this.selectedTaskId)) {
+        this.applyFocusChain(this.selectedTaskId);
+      }
+      if (fit) {
+        this.fitView();
+      } else {
+        this.scheduleRender();
+      }
+    }
+
+    applyFocusChain(taskId) {
+      if (!taskId) {
+        this.relatedSet.clear();
+        this.nodeElements.forEach(el => {
+          el.classList.remove('is-dimmed', 'is-chain-focus');
+        });
+        this.scheduleRender();
+        return;
+      }
+      this.relatedSet = this.getRelatedChain(taskId);
+      this.nodeElements.forEach((el, id) => {
+        const inChain = this.relatedSet.has(id);
+        el.classList.toggle('is-dimmed', !inChain);
+        el.classList.toggle('is-chain-focus', inChain);
+      });
+      this.scheduleRender();
+    }
+
+    updateTreeNodeStates() {
+      this.nodeElements.forEach((el, id) => {
+        const isDone = this.isTaskCompleted(id);
+        const isAvail = this.isTaskAvailable(id);
+        el.classList.toggle('is-completed', isDone);
+        el.classList.toggle('is-available', isAvail);
+        el.classList.toggle('is-locked', !isDone && !isAvail);
+        el.classList.toggle('is-selected', this.selectedTaskId === id);
+
+        const chk = el.querySelector('.tt-check-btn');
+        if (chk) {
+          chk.classList.toggle('is-done', isDone);
+          chk.textContent = isDone ? '✓' : '';
+          chk.title = isDone ? '取消完成' : '标记完成';
         }
       });
     }
 
-    selectTask(taskId) {
-      const task = this.tasks.find(t => String(t.id) === String(taskId));
-      if (!task) return;
+    openDrawer(taskId) {
+      const id = String(taskId);
+      if (!this.tasksMap.has(id)) return;
+      this.selectedTaskId = id;
+      this.updateTreeNodeStates();
+      this.applyFocusChain(id);
+      this.renderDrawerContent(id);
 
-      if (this.subview !== 'tree') {
-        this.subview = 'tree';
-        const pills = document.querySelectorAll('[data-task-subview]');
-        pills.forEach(p => p.classList.toggle('is-active', p.dataset.taskSubview === 'tree'));
-        this.render();
+      const drawer = document.getElementById('task-detail-drawer');
+      if (drawer) {
+        drawer.classList.add('is-open');
+        drawer.setAttribute('aria-hidden', 'false');
       }
-
-      this.focusCoordinates(task.base_x, task.base_y);
-
-      setTimeout(() => {
-        const node = this.nodeElements.get(String(taskId));
-        if (node) {
-          node.classList.add('is-target-focused');
-          setTimeout(() => node.classList.remove('is-target-focused'), 3500);
-        }
-      }, 150);
     }
 
-    updateViewNodes() {
-      for (let i = 0; i < this.tasks.length; i++) {
-        const task = this.tasks[i];
-        const node = this.nodeElements.get(task.id);
-        if (!node) continue;
+    closeDrawer() {
+      this.selectedTaskId = null;
+      const drawer = document.getElementById('task-detail-drawer');
+      if (drawer) {
+        drawer.classList.remove('is-open');
+        drawer.setAttribute('aria-hidden', 'true');
+      }
+      this.updateTreeNodeStates();
+      this.applyFocusChain(null);
+    }
 
-        const isDone = this.isTaskCompleted(task.id);
-        const isAvail = this.isTaskAvailable(task.id);
+    renderDrawerContent(taskId) {
+      const task = this.tasksMap.get(String(taskId));
+      if (!task) return;
+      const id = String(task.id);
+      const isDone = this.isTaskCompleted(id);
+      const isAvail = this.isTaskAvailable(id);
+      const objProg = this.progress.objectives[id] || {};
 
-        node.classList.toggle('is-completed', isDone);
-        node.classList.toggle('is-available', isAvail);
-        node.classList.toggle('is-locked', !isDone && !isAvail);
-
-        const btn = node.querySelector('.task-tree-complete-btn');
-        if (btn) {
-          btn.textContent = isDone ? '✔ 已完成 (撤销)' : '标记完成';
-        }
+      const avatarEl = document.getElementById('drawer-trader-avatar');
+      if (avatarEl) {
+        avatarEl.src = task.trader_avatar || '';
+        avatarEl.style.display = task.trader_avatar ? 'block' : 'none';
       }
 
-      if (this.subview === 'list') {
-        this.renderList();
+      const titleEl = document.getElementById('drawer-task-title');
+      if (titleEl) titleEl.textContent = task.title;
+
+      const badgesEl = document.getElementById('drawer-task-badges');
+      if (badgesEl) {
+        const statusColor = isDone ? '#10b981' : isAvail ? '#f59e0b' : '#8b949e';
+        const statusBg = isDone ? 'rgba(16,185,129,0.16)' : isAvail ? 'rgba(245,158,11,0.16)' : '#21262d';
+        const statusLabel = isDone ? '已完成' : isAvail ? '可接取' : '前置锁定';
+        badgesEl.innerHTML = `
+          <span class="tt-pill tt-pill-lvl">${task.trader}</span>
+          <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
+          ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">🏆 Kappa</span>' : ''}
+          ${task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : ''}
+          <span class="tt-pill" style="background:${statusBg};color:${statusColor};">${statusLabel}</span>
+        `;
       }
 
-      this.updateStats();
+      const bodyEl = document.getElementById('drawer-body');
+      if (bodyEl) {
+        const objs = task.objectives || [];
+        const objHtml = objs.length > 0
+          ? objs.map((txt, idx) => {
+              const checked = isDone || !!objProg[idx];
+              return `
+                <label class="drawer-obj-item ${checked ? 'is-done' : ''}">
+                  <input type="checkbox" data-drawer-obj="${idx}" ${checked ? 'checked' : ''}>
+                  <span>${txt}</span>
+                </label>
+              `;
+            }).join('')
+          : '<div class="drawer-empty">暂无细分目标</div>';
+
+        const parents = (this.parentsMap.get(id) || []).map(pid => this.tasksMap.get(pid)).filter(Boolean);
+        const children = (this.childrenMap.get(id) || []).map(cid => this.tasksMap.get(cid)).filter(Boolean);
+
+        const linkList = (list) => list.map(item => `
+          <button type="button" class="drawer-rel-chip ${this.isTaskCompleted(item.id) ? 'is-done' : ''}" data-drawer-jump="${item.id}">
+            <span>${this.isTaskCompleted(item.id) ? '✓' : '○'} ${item.title}</span>
+            <small>${item.trader}</small>
+          </button>
+        `).join('');
+
+        bodyEl.innerHTML = `
+          <div class="drawer-section">
+            <div class="drawer-sec-title">任务目标 (${objs.filter((_, i) => isDone || objProg[i]).length}/${objs.length})</div>
+            <div class="drawer-obj-list">${objHtml}</div>
+          </div>
+          ${parents.length > 0 ? `
+          <div class="drawer-section">
+            <div class="drawer-sec-title">前置任务 (${parents.length})</div>
+            <div class="drawer-rel-list">${linkList(parents)}</div>
+          </div>` : ''}
+          ${children.length > 0 ? `
+          <div class="drawer-section">
+            <div class="drawer-sec-title">解锁后续 (${children.length})</div>
+            <div class="drawer-rel-list">${linkList(children)}</div>
+          </div>` : ''}
+        `;
+
+        bodyEl.querySelectorAll('[data-drawer-obj]').forEach(chk => {
+          chk.addEventListener('change', () => {
+            this.toggleObjective(id, parseInt(chk.dataset.drawerObj, 10));
+          });
+        });
+        bodyEl.querySelectorAll('[data-drawer-jump]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            this.selectTask(btn.dataset.drawerJump);
+          });
+        });
+      }
+
+      const wikiEl = document.getElementById('drawer-wiki-link');
+      if (wikiEl) wikiEl.href = task.wiki_url || '#';
+
+      const toggleBtn = document.getElementById('drawer-toggle-btn');
+      if (toggleBtn) {
+        toggleBtn.textContent = isDone ? '✓ 已完成（点击撤销）' : '✔ 标记为已完成';
+        toggleBtn.classList.toggle('btn-neutral', isDone);
+        toggleBtn.onclick = () => this.toggleTaskCompleted(id);
+      }
+    }
+
+    highlightSearchTree(query, { autoPan = true } = {}) {
+      if (!query) {
+        this.nodeElements.forEach(el => el.classList.remove('is-highlighted'));
+        return;
+      }
+
+      let firstMatch = null;
+      this.nodeElements.forEach((el, id) => {
+        const task = this.tasksMap.get(id);
+        const match = task && (
+          (task.title || '').toLowerCase().includes(query) ||
+          (task.objectives || []).some(o => o.toLowerCase().includes(query))
+        );
+        el.classList.toggle('is-highlighted', !!match);
+        if (match && !firstMatch) firstMatch = id;
+      });
+
+      if (autoPan && firstMatch) {
+        const pos = this.layoutPos.get(firstMatch);
+        if (pos) this.focusCoordinates(pos.x, pos.y, pos.w, pos.h);
+      }
+    }
+
+    focusCoordinates(x, y, w = 220, h = 68) {
+      const vw = this.viewW || 1200;
+      const vh = this.viewH || 700;
+      this.scale = Math.max(this.scale, 0.85);
+      this.tx = vw / 2 - (x + w / 2) * this.scale;
+      this.ty = vh / 2 - (y + h / 2) * this.scale;
+      this.scheduleRender();
+    }
+
+    selectTask(taskId) {
+      const id = String(taskId);
+      const task = this.tasksMap.get(id);
+      if (!task) return;
+
+      if (this.filterTrader !== 'all' && this.filterTrader !== task.trader) {
+        this.setTrader(task.trader, { fit: false });
+      }
+      if (this.subview !== 'tree') {
+        this.subview = 'tree';
+        document.querySelectorAll('[data-task-subview]').forEach(p => p.classList.toggle('is-active', p.dataset.taskSubview === 'tree'));
+        this.render({ fit: false });
+      }
+      const pos = this.layoutPos.get(id);
+      if (pos) {
+        this.focusCoordinates(pos.x, pos.y, pos.w, pos.h);
+      }
+      this.openDrawer(id);
     }
 
     renderList() {
       const container = document.getElementById('task-list-grid');
       if (!container) return;
 
-      const filtered = this.tasks.filter(t => {
-        if (this.filterTrader !== 'all' && t.trader !== this.filterTrader) return false;
-
-        const isDone = this.isTaskCompleted(t.id);
-        const isAvail = this.isTaskAvailable(t.id);
-
-        if (this.filterStatus === 'available' && !isAvail) return false;
-        if (this.filterStatus === 'completed' && !isDone) return false;
-        if (this.filterStatus === 'locked' && (isDone || isAvail)) return false;
-
-        if (this.searchQuery) {
-          const matchTitle = (t.title || '').toLowerCase().includes(this.searchQuery);
-          const matchObj = (t.objectives || []).some(o => o.toLowerCase().includes(this.searchQuery));
-          if (!matchTitle && !matchObj) return false;
-        }
-
-        return true;
-      });
+      const filtered = this.getFilteredTasks();
 
       if (filtered.length === 0) {
         container.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding:40px; color:var(--text-muted);">
@@ -848,24 +1249,23 @@
       }
 
       container.innerHTML = filtered.map(t => {
-        const isDone = this.isTaskCompleted(t.id);
-        const isAvail = this.isTaskAvailable(t.id);
-        const objProgress = this.progress.objectives[t.id] || {};
+        const id = String(t.id);
+        const isDone = this.isTaskCompleted(id);
+        const isAvail = this.isTaskAvailable(id);
+        const objProgress = this.progress.objectives[id] || {};
 
         const objectivesHtml = (t.objectives || []).map((obj, idx) => {
           const checked = isDone || !!objProgress[idx];
           return `
             <label class="objective-item ${checked ? 'is-done' : ''}">
-              <input type="checkbox" data-task-id="${t.id}" data-obj-idx="${idx}" ${checked ? 'checked' : ''}>
+              <input type="checkbox" data-task-id="${id}" data-obj-idx="${idx}" ${checked ? 'checked' : ''}>
               <span>${obj}</span>
             </label>
           `;
         }).join('');
 
-        const mapBtnHtml = '';
-
         return `
-          <div class="task-card ${isDone ? 'is-completed' : ''}" id="list-card-${t.id}">
+          <div class="task-card ${isDone ? 'is-completed' : ''}" id="list-card-${id}">
             <div class="task-card-header">
               <div class="task-card-trader">
                 <img src="${t.trader_avatar}" alt="${t.trader}" onerror="this.style.display='none'">
@@ -874,7 +1274,8 @@
                   <div class="task-card-badges">
                     <span class="badge-tag badge-level">${t.level || 'Lv.1'}</span>
                     <span class="badge-tag" style="background:#1f2327;color:var(--text-muted);">${t.trader}</span>
-                    ${t.is_kappa ? '<span class="badge-tag badge-kappa">3x4 Kappa必需</span>' : ''}
+                    ${t.is_kappa ? '<span class="badge-tag badge-kappa">🏆 Kappa</span>' : ''}
+                    ${t.is_event ? '<span class="badge-tag" style="background:rgba(168,85,247,0.2);color:#c084fc;">活动</span>' : ''}
                   </div>
                 </div>
               </div>
@@ -886,13 +1287,10 @@
             <div class="task-card-objectives">${objectivesHtml}</div>
 
             <div class="task-card-actions">
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span style="font-size:12px;color:var(--text-muted);">
-                  ${t.objectives ? `${Object.keys(objProgress).filter(k => objProgress[k]).length} / ${t.objectives.length} 目标` : ''}
-                </span>
-                
-              </div>
-              <button type="button" class="btn-toggle-task" data-list-toggle="${t.id}">
+              <span style="font-size:12px;color:var(--text-muted);">
+                ${t.objectives ? `${Object.keys(objProgress).filter(k => objProgress[k]).length} / ${t.objectives.length} 目标` : ''}
+              </span>
+              <button type="button" class="btn-toggle-task" data-list-toggle="${id}">
                 ${isDone ? '✔ 取消完成' : '一键完成任务'}
               </button>
             </div>
@@ -900,33 +1298,11 @@
         `;
       }).join('');
 
-      // Bind card interactions
       container.querySelectorAll('[data-list-toggle]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          this.toggleTaskCompleted(btn.dataset.listToggle);
-        });
+        btn.addEventListener('click', () => this.toggleTaskCompleted(btn.dataset.listToggle));
       });
-
-      container.querySelectorAll('[data-list-map]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const tid = btn.dataset.listMap;
-          const links = this.taskMapLinks[tid];
-          if (links && links.length > 0) {
-            const first = links[0];
-            if (window.app && window.app.switchTab) {
-              window.app.switchTab('view-map');
-              if (window.app.mapViewer) {
-                window.app.mapViewer.focusMarker(first.mapId, first.floor, first.markerId, first.x, first.y);
-              }
-            }
-          }
-        });
-      });
-
       container.querySelectorAll('input[data-obj-idx]').forEach(chk => {
-        chk.addEventListener('change', () => {
-          this.toggleObjective(chk.dataset.taskId, parseInt(chk.dataset.objIdx, 10));
-        });
+        chk.addEventListener('change', () => this.toggleObjective(chk.dataset.taskId, parseInt(chk.dataset.objIdx, 10)));
       });
     }
 
@@ -938,7 +1314,7 @@
       const label = document.getElementById('task-progress-label');
       const fill = document.getElementById('task-progress-fill');
       if (label) {
-        label.textContent = `任务完成进度: ${completedCount} / ${totalCount} (${percent}%)`;
+        label.textContent = `任务总进度: ${completedCount} / ${totalCount} (${percent}%)`;
       }
       if (fill) {
         fill.style.width = `${percent}%`;

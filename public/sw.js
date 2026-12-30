@@ -1,5 +1,5 @@
 // EFT Tactical Offline Assistant - Service Worker
-const CACHE_NAME = 'eft-offline-cache-v12';
+const CACHE_NAME = 'eft-offline-cache-v13';
 
 const PRECACHE_URLS = [
   './',

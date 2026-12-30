@@ -47,27 +47,18 @@
   <main class="app-body">
     <!-- View 1: Task Management (Quest Tree & Quest List) -->
     <section id="view-tasks" class="view-container is-active">
-      <div class="section-toolbar">
+      <div class="section-toolbar task-toolbar-clean">
         <div class="subview-pills">
-          <button type="button" class="subview-pill is-active" data-task-subview="tree">🌳 任务拓扑树形图</button>
-          <button type="button" class="subview-pill" data-task-subview="list">📑 任务全列表</button>
+          <button type="button" class="subview-pill is-active" data-task-subview="tree">🌳 拓扑树</button>
+          <button type="button" class="subview-pill" data-task-subview="list">📑 任务列表</button>
         </div>
 
-        <div class="filter-group">
-          <select id="task-filter-trader" class="filter-select">
-            <option value="all">全部商人</option>
-            <option value="Prapor">Prapor (俄商)</option>
-            <option value="Therapist">Therapist (医商)</option>
-            <option value="Skier">Skier (配件商)</option>
-            <option value="Peacekeeper">Peacekeeper (美商)</option>
-            <option value="Mechanic">Mechanic (机械师)</option>
-            <option value="Ragman">Ragman (服装商)</option>
-            <option value="Jaeger">Jaeger (猎人)</option>
-            <option value="Fence">Fence (黑商)</option>
-            <option value="Lightkeeper">Lightkeeper (灯塔守夜人)</option>
-            <option value="BTR司机">BTR司机</option>
-            <option value="竞技场裁判">竞技场裁判 (Ref)</option>
-          </select>
+        <div class="filter-group task-filter-group">
+          <div class="mode-pills" id="task-mode-pills" title="筛选游戏模式">
+            <button type="button" class="mode-pill is-active" data-task-mode="all">全部模式</button>
+            <button type="button" class="mode-pill" data-task-mode="pve">PvE</button>
+            <button type="button" class="mode-pill" data-task-mode="pvp">PvP</button>
+          </div>
 
           <select id="task-filter-status" class="filter-select">
             <option value="all">全部状态</option>
@@ -76,15 +67,44 @@
             <option value="locked">仅未解锁</option>
           </select>
 
+          <button type="button" id="task-kappa-toggle" class="toggle-chip" title="仅显示 3x4 Kappa 必需任务">🏆 仅 Kappa</button>
+          <button type="button" id="task-hide-completed-toggle" class="toggle-chip" title="隐藏已完成的任务以减少干扰">🙈 隐藏已完成</button>
+          <button type="button" id="task-compact-toggle" class="toggle-chip is-active" title="切换紧凑卡片 / 详细目标卡片">▦ 紧凑卡片</button>
+
           <input id="task-search-input" class="search-box-input" type="text" placeholder="搜索任务名称或目标...">
         </div>
       </div>
 
+      <!-- Hidden select kept for Command Palette compatibility -->
+      <select id="task-filter-trader" style="display:none;">
+        <option value="Prapor">Prapor</option>
+        <option value="Therapist">Therapist</option>
+        <option value="Fence">Fence</option>
+        <option value="Skier">Skier</option>
+        <option value="Peacekeeper">Peacekeeper</option>
+        <option value="Mechanic">Mechanic</option>
+        <option value="Ragman">Ragman</option>
+        <option value="Jaeger">Jaeger</option>
+        <option value="Lightkeeper">Lightkeeper</option>
+        <option value="BTR司机">BTR司机</option>
+        <option value="竞技场裁判">竞技场裁判</option>
+        <option value="all">all</option>
+      </select>
+
+      <!-- Trader Switch Strip (replaces sprawling horizontal scroll) -->
+      <div class="trader-tabs-bar" id="task-trader-tabs"></div>
+
       <!-- Task Progress Summary Bar -->
-      <div class="progress-summary-bar">
-        <span id="task-progress-label" class="progress-label">任务完成进度: 0 / 602 (0.0%)</span>
+      <div class="progress-summary-bar task-progress-bar">
+        <span id="task-progress-label" class="progress-label">任务完成进度: 0 / 551 (0.0%)</span>
         <div class="progress-track">
           <div id="task-progress-fill" class="progress-fill" style="width: 0%;"></div>
+        </div>
+        <div class="tree-legend" id="task-tree-legend">
+          <span class="legend-item"><i class="dot dot-available"></i>可接取</span>
+          <span class="legend-item"><i class="dot dot-completed"></i>已完成</span>
+          <span class="legend-item"><i class="dot dot-locked"></i>前置锁定</span>
+          <span class="legend-hint">悬停看连线 · 点击看详情</span>
         </div>
       </div>
 
@@ -95,14 +115,30 @@
           <div id="task-tree-world" class="task-tree-world"></div>
         </div>
 
-        <!-- Floating Trader Jump Navigation Bar -->
-        <div id="task-tree-trader-jump" class="trader-jump-bar"></div>
+        <!-- Slide-over Task Detail Drawer -->
+        <aside id="task-detail-drawer" class="task-detail-drawer" aria-hidden="true">
+          <div class="drawer-header">
+            <div class="drawer-title-wrap">
+              <img id="drawer-trader-avatar" src="" alt="" onerror="this.style.display='none'">
+              <div>
+                <h3 id="drawer-task-title">任务详情</h3>
+                <div id="drawer-task-badges" class="drawer-badges"></div>
+              </div>
+            </div>
+            <button type="button" id="drawer-close-btn" class="drawer-close-btn" title="关闭 (ESC)">&times;</button>
+          </div>
+          <div id="drawer-body" class="drawer-body"></div>
+          <div class="drawer-footer">
+            <a id="drawer-wiki-link" href="#" target="_blank" rel="noopener" class="drawer-wiki-btn">📖 Wiki</a>
+            <button type="button" id="drawer-toggle-btn" class="btn-primary drawer-complete-btn">标记完成</button>
+          </div>
+        </aside>
 
         <!-- Floating Zoom Controls -->
         <div class="tree-controls">
           <button id="task-zoom-in" class="tree-ctrl-btn" title="放大">+</button>
-          <button id="task-zoom-out" class="tree-ctrl-btn" title="缩小">-</button>
-          <button id="task-tree-reset-btn" class="tree-ctrl-btn" title="复位视角">⟲</button>
+          <button id="task-zoom-out" class="tree-ctrl-btn" title="缩小">−</button>
+          <button id="task-tree-reset-btn" class="tree-ctrl-btn" title="自适应窗口">⟲</button>
         </div>
       </div>
 
@@ -203,7 +239,7 @@
         <!-- Progress Backup Card -->
         <div class="sync-card">
           <h2>💾 任务与藏身处战术进度备份</h2>
-          <p>所有任务完成标记、每项子目标细分勾选状态、藏身处 26 个设施等级、战局留物库存计数均安全保存在浏览器本地，完全离线且永久生效。你可以随时导出备份 JSON 文件，在不同浏览器或电脑之间无缝迁移！</p>
+          <p>所有任务完成标记、每项子目标细分勾选状态、藏身处 27 个设施等级、战局留物库存计数均安全保存在浏览器本地，完全离线且永久生效。你可以随时导出备份 JSON 文件，在不同浏览器或电脑之间无缝迁移！</p>
           
           <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
             <button id="export-backup-btn" class="btn-primary">💾 导出本地战术进度备份 JSON</button>
