@@ -777,9 +777,12 @@
 
       const scaleX = (vw - pad * 2) / contentW;
       const scaleY = (vh - pad * 2) / contentH;
-      // Prefer crisp readable zoom; don't shrink giant "all" view unreadable tiny
-      const fitScale = Math.min(scaleX, scaleY, 1.0);
-      this.scale = this.filterTrader === 'all' ? Math.max(0.45, fitScale) : Math.max(0.32, fitScale);
+      // In single-trader focus mode, prioritize crisp readable card text (fit width, scroll down gently)
+      if (this.filterTrader !== 'all') {
+        this.scale = Math.min(Math.max(scaleX, 0.72), 1.0);
+      } else {
+        this.scale = Math.min(Math.max(Math.min(scaleX, scaleY), 0.45), 1.0);
+      }
 
       const usedW = contentW * this.scale;
       this.tx = usedW < vw ? (vw - usedW) / 2 - minX * this.scale : pad - minX * this.scale;
