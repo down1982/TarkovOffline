@@ -9,7 +9,7 @@
   const AUTOSYNC_KEY = 'tarkov_offline_server_autosync';
 
   class ServerSync {
-    constructor() {
+    constructor(options = {}) {
       this.token = localStorage.getItem(TOKEN_KEY) || '';
       this.autoSync = localStorage.getItem(AUTOSYNC_KEY) === 'true';
       this.available = false;
@@ -19,7 +19,9 @@
 
       this.cacheDOM();
       this.bindEvents();
-      this.checkHealth();
+      if (!options.deferHealth) {
+        this.checkHealth();
+      }
     }
 
     cacheDOM() {
@@ -155,12 +157,30 @@
         if (scannerBtn && data.ocr === false) {
           scannerBtn.style.display = 'none';
         }
+
+        // Auto-pull server save once when local browser has no task progress yet
+        if (data.hasSave && (!this.authRequired || !!this.token) && this.isLocalProgressEmpty()) {
+          await this.pull({ silent: true });
+        }
       } catch (_) {
         this.available = false;
         this.setBadge('未检测到后端', 'muted');
         this.renderMeta(null);
       }
       this.updateButtons();
+    }
+
+    isLocalProgressEmpty() {
+      try {
+        const raw = localStorage.getItem('tarkov_offline_task_progress_v2');
+        if (!raw) return true;
+        const parsed = JSON.parse(raw);
+        const doneCount = Object.values(parsed?.completed || {}).filter(Boolean).length;
+        const activeCount = Object.values(parsed?.active || {}).filter(Boolean).length;
+        return doneCount === 0 && activeCount === 0;
+      } catch (_) {
+        return true;
+      }
     }
 
     getAuthHeaders() {
@@ -196,11 +216,11 @@
       }
     }
 
-    async pull() {
+    async pull({ silent = false } = {}) {
       if (!window.app?.applyBackupData) return;
       this.isBusy = true;
       this.updateButtons();
-      this.setStatus('正在从阿里云服务器拉取存档...', '#f59e0b');
+      if (!silent) this.setStatus('正在从阿里云服务器拉取存档...', '#f59e0b');
 
       try {
         const res = await fetch('./api/sync', {
@@ -215,9 +235,14 @@
         window.app.applyBackupData(json.data, { source: 'server-pull' });
         this.renderMeta(json.meta);
         const dt = json.meta?.updatedAt ? new Date(json.meta.updatedAt).toLocaleString() : '刚刚';
-        this.setStatus(`[⬇️ 恢复成功] 已同步服务器存档（存档时间: ${dt}）`, '#10b981');
+        this.setStatus(
+          silent
+            ? `[☁️ 自动同步] 已加载服务器存档（${dt}）`
+            : `[⬇️ 恢复成功] 已同步服务器存档（存档时间: ${dt}）`,
+          '#10b981'
+        );
       } catch (err) {
-        this.setStatus(`拉取失败: ${err.message}`, '#ef4444');
+        if (!silent) this.setStatus(`拉取失败: ${err.message}`, '#ef4444');
       } finally {
         this.isBusy = false;
         this.updateButtons();

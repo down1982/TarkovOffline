@@ -14,7 +14,7 @@
     const collectionViewer = new window.CollectionViewer();
     const commandPalette = new window.CommandPalette();
     const scannerController = new window.ScannerController();
-    const serverSync = window.ServerSync ? new window.ServerSync() : null;
+    const serverSync = window.ServerSync ? new window.ServerSync({ deferHealth: true }) : null;
     const gdriveSync = window.GDriveSync ? new window.GDriveSync() : null;
 
     function exportBackupData() {
@@ -65,8 +65,32 @@
         };
       }
 
+      const baseTasks = (rawData.tasks && typeof rawData.tasks === 'object') ? { ...rawData.tasks } : null;
+      const active = (baseTasks && baseTasks.active && typeof baseTasks.active === 'object') ? { ...baseTasks.active } : {};
+      const objectiveProgress = (baseTasks && baseTasks.objectiveProgress && typeof baseTasks.objectiveProgress === 'object')
+        ? { ...baseTasks.objectiveProgress }
+        : {};
+
+      if (rawData.scanMeta && typeof rawData.scanMeta === 'object') {
+        if (rawData.scanMeta.activeTasks && typeof rawData.scanMeta.activeTasks === 'object') {
+          Object.keys(rawData.scanMeta.activeTasks).forEach((tid) => {
+            active[tid] = true;
+          });
+        }
+        if (rawData.scanMeta.objectiveProgress && typeof rawData.scanMeta.objectiveProgress === 'object') {
+          Object.entries(rawData.scanMeta.objectiveProgress).forEach(([tid, list]) => {
+            if (Array.isArray(list)) objectiveProgress[tid] = list;
+          });
+        }
+      }
+
+      if (baseTasks) {
+        baseTasks.active = active;
+        baseTasks.objectiveProgress = objectiveProgress;
+      }
+
       return {
-        tasks: rawData.tasks,
+        tasks: baseTasks,
         hideout: rawData.hideout,
         stash: rawData.stash
       };
@@ -116,6 +140,11 @@
       hideoutViewer.init(),
       collectionViewer.init()
     ]);
+
+    // Check private server health after viewers & window.app are ready (enables safe auto-pull on fresh browsers)
+    if (serverSync && typeof serverSync.checkHealth === 'function') {
+      serverSync.checkHealth();
+    }
 
     // Initialize custom tactical dropdowns
     if (window.initAllCustomSelects) {
@@ -236,7 +265,7 @@
         localStorage.removeItem('tarkov_offline_hideout_progress');
         localStorage.removeItem('tarkov_offline_collection_stash');
 
-        taskViewer.progress = { completed: {}, objectives: {}, mode: 'pvp', faction: 'all' };
+        taskViewer.progress = { completed: {}, active: {}, objectives: {}, objectiveProgress: {}, mode: 'pve', faction: 'all' };
         taskViewer.render();
 
         hideoutViewer.progress = { stations: {}, items: {} };

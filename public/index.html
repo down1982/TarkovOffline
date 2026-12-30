@@ -62,6 +62,7 @@
 
           <select id="task-filter-status" class="filter-select">
             <option value="all">全部状态</option>
+            <option value="in_progress">仅进行中</option>
             <option value="available">仅可接取</option>
             <option value="completed">仅已完成</option>
             <option value="locked">仅未解锁</option>
@@ -101,10 +102,11 @@
           <div id="task-progress-fill" class="progress-fill" style="width: 0%;"></div>
         </div>
         <div class="tree-legend" id="task-tree-legend">
+          <span class="legend-item"><i class="dot dot-progress"></i>进行中</span>
           <span class="legend-item"><i class="dot dot-available"></i>可接取</span>
           <span class="legend-item"><i class="dot dot-completed"></i>已完成</span>
           <span class="legend-item"><i class="dot dot-locked"></i>前置锁定</span>
-          <span class="legend-hint">悬停看连线 · 点击看详情</span>
+          <span class="legend-hint">滚轮上下滚动 · Ctrl+滚轮缩放 · 点击看详情</span>
         </div>
       </div>
 

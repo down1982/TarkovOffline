@@ -2369,6 +2369,7 @@
 }
 
 .dot-available { background: #f59e0b; }
+.dot-progress { background: #38bdf8; }
 .dot-completed { background: #10b981; }
 .dot-locked { background: #4b5563; }
 
@@ -2444,11 +2445,27 @@
 }
 
 .tt-card.is-available .tt-card-accent { background: #f59e0b; }
+.tt-card.is-in-progress .tt-card-accent { background: #38bdf8; }
 .tt-card.is-completed .tt-card-accent { background: #10b981; }
 .tt-card.is-event .tt-card-accent { background: #a855f7; }
 
 .tt-card.is-available {
   border-color: rgba(245, 158, 11, 0.45);
+}
+
+.tt-card.is-in-progress {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), #131b24);
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 2px 12px rgba(56, 189, 248, 0.14);
+}
+
+.tt-card.is-in-progress .tt-card-title {
+  color: #e0f2fe;
+}
+
+.task-card.is-in-progress {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.08), #131820);
 }
 
 .tt-card.is-completed {
@@ -2560,6 +2577,26 @@
 .tt-pill-lvl {
   background: #22272e;
   color: #9ca3af;
+}
+
+.tt-pill-progress {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.drawer-scan-note {
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 12px;
+}
+
+.drawer-scan-note strong {
+  color: #38bdf8;
 }
 
 .tt-pill-kappa {

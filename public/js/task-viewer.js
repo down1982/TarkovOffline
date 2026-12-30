@@ -44,7 +44,9 @@
       // Progress State
       this.progress = {
         completed: {},
+        active: {},
         objectives: {},
+        objectiveProgress: {},
         mode: 'pve',
         faction: 'all'
       };
@@ -81,7 +83,9 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed.completed) this.progress.completed = parsed.completed;
+          if (parsed.active) this.progress.active = parsed.active;
           if (parsed.objectives) this.progress.objectives = parsed.objectives;
+          if (parsed.objectiveProgress) this.progress.objectiveProgress = parsed.objectiveProgress;
           if (parsed.mode) this.progress.mode = parsed.mode;
           if (parsed.faction) this.progress.faction = parsed.faction;
         }
@@ -182,6 +186,17 @@
       return !!this.progress.completed[String(taskId)];
     }
 
+    isTaskInProgress(taskId) {
+      const id = String(taskId);
+      return !this.isTaskCompleted(id) && !!this.progress.active?.[id];
+    }
+
+    getObjectiveFractionLabel(taskId) {
+      const arr = this.progress.objectiveProgress?.[String(taskId)];
+      if (!Array.isArray(arr) || arr.length === 0) return '';
+      return arr.map(x => `${x.current}/${x.total}`).join(' · ');
+    }
+
     isTaskAvailable(taskId) {
       const id = String(taskId);
       if (this.isTaskCompleted(id)) return false;
@@ -203,12 +218,14 @@
         if (this.onlyKappa && !t.is_kappa) return false;
 
         const isDone = this.isTaskCompleted(id);
+        const isProg = this.isTaskInProgress(id);
         const isAvail = this.isTaskAvailable(id);
 
         if (this.hideCompleted && isDone) return false;
+        if (this.filterStatus === 'in_progress' && !isProg) return false;
         if (this.filterStatus === 'available' && !isAvail) return false;
         if (this.filterStatus === 'completed' && !isDone) return false;
-        if (this.filterStatus === 'locked' && (isDone || isAvail)) return false;
+        if (this.filterStatus === 'locked' && (isDone || isAvail || isProg)) return false;
 
         if (!ignoreSearch && this.searchQuery && this.subview === 'list') {
           const q = this.searchQuery;
@@ -524,15 +541,25 @@
 
         viewport.addEventListener('wheel', (e) => {
           e.preventDefault();
-          const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
-          const rect = viewport.getBoundingClientRect();
-          const mouseX = e.clientX - rect.left;
-          const mouseY = e.clientY - rect.top;
+          if (e.ctrlKey || e.metaKey) {
+            // Ctrl + Wheel (or trackpad pinch) zooms centered on cursor
+            const zoomFactor = e.deltaY < 0 ? 1.12 : 0.89;
+            const rect = viewport.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
 
-          const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.16), 2.0);
-          this.tx = mouseX - (mouseX - this.tx) * (newScale / this.scale);
-          this.ty = mouseY - (mouseY - this.ty) * (newScale / this.scale);
-          this.scale = newScale;
+            const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.16), 2.0);
+            this.tx = mouseX - (mouseX - this.tx) * (newScale / this.scale);
+            this.ty = mouseY - (mouseY - this.ty) * (newScale / this.scale);
+            this.scale = newScale;
+          } else if (e.shiftKey) {
+            // Shift + Wheel scrolls horizontally
+            this.tx -= e.deltaY;
+          } else {
+            // Plain mouse wheel scrolls vertically (and respects horizontal trackpad deltaX)
+            this.tx -= e.deltaX;
+            this.ty -= e.deltaY;
+          }
           this.scheduleRender();
         }, { passive: false });
       }
@@ -947,11 +974,13 @@
         if (!pos) return;
 
         const isDone = this.isTaskCompleted(id);
+        const isProg = this.isTaskInProgress(id);
         const isAvail = this.isTaskAvailable(id);
+        const fracLabel = this.getObjectiveFractionLabel(id);
         const el = document.createElement('div');
         el.className = 'tt-card' +
           (this.compactMode ? ' is-compact' : ' is-detailed') +
-          (isDone ? ' is-completed' : isAvail ? ' is-available' : ' is-locked') +
+          (isDone ? ' is-completed' : isProg ? ' is-in-progress' : isAvail ? ' is-available' : ' is-locked') +
           (task.is_event ? ' is-event' : '') +
           (this.selectedTaskId === id ? ' is-selected' : '');
 
@@ -976,6 +1005,7 @@
             </div>
             <div class="tt-card-row2">
               <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
+              ${isProg ? `<span class="tt-pill tt-pill-progress">${fracLabel ? fracLabel : '进行中'}</span>` : ''}
               ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">Kappa</span>' : ''}
               ${task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : ''}
               ${objCount > 0 ? `<span class="tt-meta-count">${objCount} 目标</span>` : ''}
@@ -1049,11 +1079,35 @@
     updateTreeNodeStates() {
       this.nodeElements.forEach((el, id) => {
         const isDone = this.isTaskCompleted(id);
+        const isProg = this.isTaskInProgress(id);
         const isAvail = this.isTaskAvailable(id);
         el.classList.toggle('is-completed', isDone);
-        el.classList.toggle('is-available', isAvail);
-        el.classList.toggle('is-locked', !isDone && !isAvail);
+        el.classList.toggle('is-in-progress', isProg);
+        el.classList.toggle('is-available', !isDone && !isProg && isAvail);
+        el.classList.toggle('is-locked', !isDone && !isProg && !isAvail);
         el.classList.toggle('is-selected', this.selectedTaskId === id);
+
+        const row2 = el.querySelector('.tt-card-row2');
+        if (row2) {
+          let progPill = row2.querySelector('.tt-pill-progress');
+          if (isProg) {
+            const fracLabel = this.getObjectiveFractionLabel(id);
+            const labelText = fracLabel || '进行中';
+            if (!progPill) {
+              progPill = document.createElement('span');
+              progPill.className = 'tt-pill tt-pill-progress';
+              const lvlPill = row2.querySelector('.tt-pill-lvl');
+              if (lvlPill && lvlPill.nextSibling) {
+                row2.insertBefore(progPill, lvlPill.nextSibling);
+              } else {
+                row2.appendChild(progPill);
+              }
+            }
+            progPill.textContent = labelText;
+          } else if (progPill) {
+            progPill.remove();
+          }
+        }
 
         const chk = el.querySelector('.tt-check-btn');
         if (chk) {
@@ -1095,7 +1149,9 @@
       if (!task) return;
       const id = String(task.id);
       const isDone = this.isTaskCompleted(id);
+      const isProg = this.isTaskInProgress(id);
       const isAvail = this.isTaskAvailable(id);
+      const fracLabel = this.getObjectiveFractionLabel(id);
       const objProg = this.progress.objectives[id] || {};
 
       const avatarEl = document.getElementById('drawer-trader-avatar');
@@ -1109,9 +1165,9 @@
 
       const badgesEl = document.getElementById('drawer-task-badges');
       if (badgesEl) {
-        const statusColor = isDone ? '#10b981' : isAvail ? '#f59e0b' : '#8b949e';
-        const statusBg = isDone ? 'rgba(16,185,129,0.16)' : isAvail ? 'rgba(245,158,11,0.16)' : '#21262d';
-        const statusLabel = isDone ? '已完成' : isAvail ? '可接取' : '前置锁定';
+        const statusColor = isDone ? '#10b981' : isProg ? '#38bdf8' : isAvail ? '#f59e0b' : '#8b949e';
+        const statusBg = isDone ? 'rgba(16,185,129,0.16)' : isProg ? 'rgba(56,189,248,0.16)' : isAvail ? 'rgba(245,158,11,0.16)' : '#21262d';
+        const statusLabel = isDone ? '已完成' : isProg ? (fracLabel ? `进行中 ${fracLabel}` : '进行中') : isAvail ? '可接取' : '前置锁定';
         badgesEl.innerHTML = `
           <span class="tt-pill tt-pill-lvl">${task.trader}</span>
           <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
@@ -1136,6 +1192,10 @@
             }).join('')
           : '<div class="drawer-empty">暂无细分目标</div>';
 
+        const scanProgressNote = (isProg && fracLabel)
+          ? `<div class="drawer-scan-note">📸 截图识别当前进度：<strong>${fracLabel}</strong></div>`
+          : '';
+
         const parents = (this.parentsMap.get(id) || []).map(pid => this.tasksMap.get(pid)).filter(Boolean);
         const children = (this.childrenMap.get(id) || []).map(cid => this.tasksMap.get(cid)).filter(Boolean);
 
@@ -1149,6 +1209,7 @@
         bodyEl.innerHTML = `
           <div class="drawer-section">
             <div class="drawer-sec-title">任务目标 (${objs.filter((_, i) => isDone || objProg[i]).length}/${objs.length})</div>
+            ${scanProgressNote}
             <div class="drawer-obj-list">${objHtml}</div>
           </div>
           ${parents.length > 0 ? `
@@ -1254,7 +1315,9 @@
       container.innerHTML = filtered.map(t => {
         const id = String(t.id);
         const isDone = this.isTaskCompleted(id);
+        const isProg = this.isTaskInProgress(id);
         const isAvail = this.isTaskAvailable(id);
+        const fracLabel = this.getObjectiveFractionLabel(id);
         const objProgress = this.progress.objectives[id] || {};
 
         const objectivesHtml = (t.objectives || []).map((obj, idx) => {
@@ -1267,8 +1330,12 @@
           `;
         }).join('');
 
+        const badgeBg = isDone ? 'rgba(16,185,129,0.2)' : isProg ? 'rgba(56,189,248,0.18)' : isAvail ? 'rgba(217,119,6,0.2)' : '#272a2e';
+        const badgeColor = isDone ? '#10b981' : isProg ? '#38bdf8' : isAvail ? '#f59e0b' : '#8b929c';
+        const badgeText = isDone ? '已完成' : isProg ? (fracLabel ? `进行中 ${fracLabel}` : '进行中') : isAvail ? '可接取' : '前置锁定';
+
         return `
-          <div class="task-card ${isDone ? 'is-completed' : ''}" id="list-card-${id}">
+          <div class="task-card ${isDone ? 'is-completed' : isProg ? 'is-in-progress' : ''}" id="list-card-${id}">
             <div class="task-card-header">
               <div class="task-card-trader">
                 <img src="${t.trader_avatar}" alt="${t.trader}" onerror="this.style.display='none'">
@@ -1282,8 +1349,8 @@
                   </div>
                 </div>
               </div>
-              <span class="badge-tag" style="background:${isDone ? 'rgba(16,185,129,0.2)' : isAvail ? 'rgba(217,119,6,0.2)' : '#272a2e'}; color:${isDone ? '#10b981' : isAvail ? '#f59e0b' : '#8b929c'};">
-                ${isDone ? '已完成' : isAvail ? '可接取' : '前置锁定'}
+              <span class="badge-tag" style="background:${badgeBg}; color:${badgeColor};">
+                ${badgeText}
               </span>
             </div>
 
@@ -1311,13 +1378,14 @@
 
     updateStats() {
       const completedCount = Object.keys(this.progress.completed).filter(k => this.progress.completed[k]).length;
+      const activeCount = Object.keys(this.progress.active || {}).filter(k => this.progress.active[k] && !this.progress.completed[k]).length;
       const totalCount = this.tasks.length || 551;
       const percent = totalCount > 0 ? ((completedCount / totalCount) * 100).toFixed(1) : '0.0';
 
       const label = document.getElementById('task-progress-label');
       const fill = document.getElementById('task-progress-fill');
       if (label) {
-        label.textContent = `任务总进度: ${completedCount} / ${totalCount} (${percent}%)`;
+        label.textContent = `已完成 ${completedCount} / ${totalCount} (${percent}%)` + (activeCount > 0 ? ` · 进行中 ${activeCount}` : '');
       }
       if (fill) {
         fill.style.width = `${percent}%`;
