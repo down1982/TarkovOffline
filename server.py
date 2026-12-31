@@ -263,16 +263,20 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
         t_prog["mode"] = target_mode
         t_prog.setdefault("faction", "all")
 
-        for t in parsed.get("active_tasks") or []:
-            tid = str(t["id"])
-            if not t_prog["active"].get(tid):
-                t_prog["active"][tid] = True
-                changed = True
-
         for t in parsed.get("completed_tasks") or []:
             tid = str(t["id"])
             if not t_prog["completed"].get(tid):
                 t_prog["completed"][tid] = True
+                changed = True
+            if t_prog["active"].pop(tid, None) is not None:
+                changed = True
+
+        for t in parsed.get("active_tasks") or []:
+            tid = str(t["id"])
+            if t_prog["completed"].get(tid):
+                continue
+            if not t_prog["active"].get(tid):
+                t_prog["active"][tid] = True
                 changed = True
 
         for tid, progs in (parsed.get("objective_progress") or {}).items():

@@ -107,48 +107,148 @@ def match_task_title(
 
 def detect_checkbox_checked(img_np: np.ndarray, label_box: List[List[float]]) -> bool:
     """
-    Heuristic: check the small square checkbox immediately to the left of the OCR label '显示已完成'.
-    In EFT 1.4 dark UI, an unchecked box is dark grey border with black interior;
-    a checked box contains a bright white/light-grey checkmark inside.
+    Check the small square checkbox immediately to the left of the OCR label '显示已完成'.
+    In EFT 1.4 dark UI, the checkbox sits ~0.4..1.4*box_h to the left of the label.
+    We locate its bright border box and check whether the inner core contains the checkmark.
     """
     h, w = img_np.shape[:2]
     x1, y1, x2, y2 = box_bounds(label_box)
-    box_h = max(12.0, y2 - y1)
-    cx2 = int(max(0, x1 - 4))
-    cx1 = int(max(0, cx2 - box_h * 1.4))
-    cy1 = int(max(0, y1 - 2))
-    cy2 = int(min(h, y2 + 2))
-    if cx2 <= cx1 or cy2 <= cy1:
+    box_h = max(14.0, y2 - y1)
+    cx2 = int(max(0, x1 - box_h * 0.25))
+    cx1 = int(max(0, x1 - box_h * 1.85))
+    cy1 = int(max(0, y1 - box_h * 0.25))
+    cy2 = int(min(h, y2 + box_h * 0.25))
+    if cx2 - cx1 < 10 or cy2 - cy1 < 10:
         return False
 
     patch = img_np[cy1:cy2, cx1:cx2]
-    # Look at the interior of the checkbox region (exclude outer border pixels)
-    if patch.shape[0] < 8 or patch.shape[1] < 8:
+    lum = patch.mean(axis=2)
+    # Locate the square checkbox outline (border pixels have lum > 70)
+    ys, xs = np.where(lum > 70)
+    if ys.size < 12:
         return False
-    inner = patch[3:-3, 3:-3]
-    if inner.size == 0:
+    by1, by2 = int(ys.min()), int(ys.max())
+    bx1, bx2 = int(xs.min()), int(xs.max())
+    bh, bw = by2 - by1, bx2 - bx1
+    if bh < 8 or bw < 8:
         return False
-    lum = inner.mean(axis=2)
-    bright_ratio = float((lum > 140).mean())
-    return bright_ratio > 0.12
+    # Crop strict interior (25% inset from all 4 borders so border pixels are excluded)
+    iy1 = by1 + max(2, int(bh * 0.25))
+    iy2 = by2 - max(2, int(bh * 0.25))
+    ix1 = bx1 + max(2, int(bw * 0.25))
+    ix2 = bx2 - max(2, int(bw * 0.25))
+    if iy2 <= iy1 or ix2 <= ix1:
+        return False
+    inner = lum[iy1:iy2, ix1:ix2]
+    # Unchecked interior is near-black (~10-25); checked interior contains a grey/white checkmark (>70)
+    return float((inner > 70).mean()) > 0.08
 
 
-def is_green_or_completed_row(img_np: np.ndarray, box: List[List[float]]) -> bool:
-    """Check if the task row left badge/icon has EFT's green/cyan completed highlight."""
+def classify_task_row(img_np: np.ndarray, box: List[List[float]]) -> str:
+    """
+    Classify an EFT 1.4 trader task row by its exact background tint in the left task column:
+      - 'selected'  : light khaki/beige highlight (RGB ~160,158,145, lum >= 90)
+      - 'completed' : deep slate-blue row (RGB ~12,23,30, B - R >= 6 and G - R >= 3)
+      - 'active'    : dark warm brown/amber row (RGB ~32,22,10, R - B >= 8)
+      - 'failed'    : dark crimson/red row (R - G >= 20 and R - B >= 22)
+      - 'neutral'   : dark neutral grey (unaccepted/available or locked)
+    """
     h, w = img_np.shape[:2]
     x1, y1, x2, y2 = box_bounds(box)
-    ix1 = int(max(0, x1 - (y2 - y1) * 1.8))
-    ix2 = int(max(0, x1 - 2))
-    iy1 = int(max(0, y1))
-    iy2 = int(min(h, y2))
-    if ix2 <= ix1 or iy2 <= iy1:
-        return False
-    patch = img_np[iy1:iy2, ix1:ix2]
+    yc = int((y1 + y2) * 0.5)
+    hh = max(4, int((y2 - y1) * 0.35))
+    sy1 = max(0, yc - hh)
+    sy2 = min(h, yc + hh)
+
+    # Pure background strip on the right half of the left column (avoids icon & title text)
+    sx1 = max(int(x2 + 12), int(w * 0.215))
+    sx2 = int(w * 0.282)
+    if sx2 - sx1 < 12:
+        sx1 = min(int(w * 0.26), int(x2 + 6))
+        sx2 = int(w * 0.288)
+    if sx2 - sx1 < 6 or sy2 <= sy1:
+        # Fallback: sample strip just above the text
+        sy1 = max(0, int(y1 - max(6, (y2 - y1) * 0.45)))
+        sy2 = max(sy1 + 2, int(y1 - 2))
+        sx1 = max(0, int(x1))
+        sx2 = min(int(w * 0.285), int(max(x2, x1 + 40)))
+
+    patch = img_np[sy1:sy2, sx1:sx2]
     if patch.size == 0:
-        return False
-    r, g, b = patch[:, :, 0].astype(float), patch[:, :, 1].astype(float), patch[:, :, 2].astype(float)
-    green_pixels = ((g - r) > 35) & ((g - b) > 15) & (g > 110)
-    return float(green_pixels.mean()) > 0.12
+        return "neutral"
+
+    # Median per channel ignores stray '>' chevron or watermark edge pixels
+    r = float(np.median(patch[:, :, 0]))
+    g = float(np.median(patch[:, :, 1]))
+    b = float(np.median(patch[:, :, 2]))
+    lum = (r + g + b) / 3.0
+
+    if lum >= 90.0:
+        return "selected"
+    if lum >= 10.0 and (b - r) >= 6.0 and (g - r) >= 3.0:
+        return "completed"
+    if lum >= 10.0 and (r - g) >= 20.0 and (r - b) >= 22.0:
+        return "failed"
+    if lum >= 10.0 and (r - b) >= 8.0:
+        return "active"
+    return "neutral"
+
+
+def parse_detail_task_status(
+    lines: List[Dict[str, Any]],
+    img_np: np.ndarray,
+    h: int,
+    w: int,
+) -> Optional[str]:
+    """
+    Determine the status of the currently selected task from the top-right status label
+    directly underneath the PMC portrait (y ~ 0.21..0.27, x ~ 0.85..0.99), plus pixel color fallback.
+    Returns: 'completed' | 'active' | 'available' | 'failed' | None
+    """
+    status_texts = []
+    for l in lines:
+        x1, y1, x2, y2 = l["bounds"]
+        if h * 0.205 <= y1 <= h * 0.275 and x1 >= w * 0.85:
+            t = l["text"].strip()
+            # Ignore Roman numeral trader LL badge (I/II/III/IV)
+            if t and not re.fullmatch(r"[IVX1-4]+", t):
+                status_texts.append(t)
+
+    joined = " ".join(status_texts)
+    joined_low = joined.lower()
+
+    if any(k in joined for k in ("进行中", "等待完成", "可完成")) or any(
+        k in joined_low for k in ("active", "started", "ready")
+    ):
+        return "active"
+    if "失败" in joined or "failed" in joined_low:
+        return "failed"
+    if any(k in joined for k in ("可接取", "未开始", "锁定")) or any(
+        k in joined_low for k in ("available", "locked")
+    ):
+        return "available"
+    if any(k in joined for k in ("完成", "已完成")) or "complete" in joined_low:
+        return "completed"
+
+    # Check top-left action button ('接受' means unaccepted/available)
+    for l in lines:
+        x1, y1, x2, y2 = l["bounds"]
+        if h * 0.205 <= y1 <= h * 0.275 and x1 < w * 0.29:
+            t = l["text"].strip()
+            if t in ("接受", "Accept", "接受任务"):
+                return "available"
+
+    # Pixel fallback on top-right status text region: orange text = '进行中！' (active)
+    patch = img_np[int(h * 0.222):int(h * 0.262), int(w * 0.905):int(w * 0.972)]
+    if patch.size > 0:
+        r = patch[:, :, 0].astype(float)
+        g = patch[:, :, 1].astype(float)
+        b = patch[:, :, 2].astype(float)
+        orange_px = (r > 140) & (g > 85) & (b < 75) & ((r - b) > 75)
+        if float(orange_px.mean()) > 0.008:
+            return "active"
+
+    return None
 
 
 def parse_screenshot(
@@ -232,7 +332,21 @@ def parse_screenshot(
                     info["player_level"] = int(l["text"].strip())
         return info
 
-    is_task_screen = any(k in full_text for k in ("显示已完成", "显示未解锁", "信任度等级", "核心任务", "行动任务"))
+    # Skip character Story tab ('剧情' / '支线任务' + '章节' / '主要目标') so story flavor text never false-matches trader tasks
+    top_strip_text = " ".join(l["text"] for l in lines if l["bounds"][1] < h * 0.12)
+    has_trader_task_markers = any(k in full_text for k in ("显示已完成", "显示未解锁", "信任度等级", "核心任务"))
+    is_story_screen = (
+        not has_trader_task_markers
+        and (
+            ("剧情" in top_strip_text and ("支线任务" in top_strip_text or "行动任务" in top_strip_text))
+            or ("章节" in full_text and "主要目标" in full_text)
+        )
+    )
+    if is_story_screen:
+        info["screen_type"] = "story_tasks"
+        return info
+
+    is_task_screen = has_trader_task_markers
     if is_task_screen:
         info["screen_type"] = "trader_tasks"
 
@@ -242,20 +356,23 @@ def parse_screenshot(
                 info["show_completed_checked"] = detect_checkbox_checked(img_np, l["box"])
                 break
 
-        # Collect left-column rows sorted top-to-bottom (skip top trader strip & footer)
+        # Collect left-column rows sorted top-to-bottom (skip top trader strip & bottom bar)
         left_rows = [
             l for l in lines
-            if l["bounds"][0] < w * 0.29 and h * 0.27 < l["bounds"][1] < h * 0.90
+            if l["bounds"][0] < w * 0.29 and h * 0.27 < l["bounds"][1] < h * 0.955
         ]
         left_rows.sort(key=lambda l: l["bounds"][1])
 
         in_daily_section = False
         candidate_titles = []
-        skip_prefixes = ("显示已完成", "显示未解锁", "信任度等级", "核心任务", "完成", "更换")
+        skip_prefixes = ("显示已完成", "显示未解锁", "信任度等级", "核心任务", "完成", "更换", "主菜单", "藏身处")
 
         for l in left_rows:
             txt = l["text"].strip()
             if not txt:
+                continue
+            # Ignore bottom-left version/mode watermark (e.g. '1.4.0.1.49629 | PvE')
+            if re.search(r"\d+\.\d+\.\d+(?:\.\d+)+", txt) or re.fullmatch(r"\|?\s*(?:PvE|PvP\s*S?)", txt, re.IGNORECASE):
                 continue
             if "行动任务" in txt:
                 in_daily_section = True
@@ -286,7 +403,24 @@ def parse_screenshot(
         if trader_votes:
             info["trader"] = trader_votes.most_common(1)[0][0]
 
-        # Second pass: match tasks preferring inferred trader
+        # Parse right detail panel first so we know the selected task's exact status ('进行中！' vs '完成')
+        right_rows = [
+            l for l in lines
+            if l["bounds"][0] >= w * 0.29 and h * 0.20 < l["bounds"][1] < h * 0.90
+        ]
+        right_rows.sort(key=lambda l: l["bounds"][1])
+
+        detail_task = None
+        for l in right_rows:
+            if l["bounds"][1] < h * 0.28 and l["bounds"][0] < w * 0.80:
+                m = match_task_title(l["text"], tasks, preferred_trader=info["trader"])
+                if m:
+                    detail_task = m
+                    break
+
+        detail_status = parse_detail_task_status(lines, img_np, h, w)
+
+        # Second pass: match left-column tasks and classify each row by exact UI background color
         seen_ids = set()
         for txt, box in candidate_titles:
             m = match_task_title(txt, tasks, preferred_trader=info["trader"])
@@ -298,33 +432,52 @@ def parse_screenshot(
                 continue
             seen_ids.add(tid)
 
+            row_state = classify_task_row(img_np, box)
             entry = {
                 "id": tid,
                 "title": m["title"],
                 "trader": m["trader"],
                 "ocr_text": txt,
+                "row_state": row_state,
             }
-            if info["show_completed_checked"] and is_green_or_completed_row(img_np, box):
+
+            if row_state == "completed":
                 info["completed_tasks"].append(entry)
-            else:
+            elif row_state == "active":
                 info["active_tasks"].append(entry)
+            elif row_state == "selected":
+                # Selected row turns light grey-beige; check top-right status label below PMC portrait
+                if detail_task and detail_task["id"] == tid:
+                    eff_status = detail_status
+                else:
+                    eff_status = detail_status
+                if eff_status == "completed":
+                    info["completed_tasks"].append(entry)
+                elif eff_status in ("failed", "available"):
+                    pass
+                else:
+                    info["active_tasks"].append(entry)
+            elif row_state in ("failed", "neutral"):
+                # Unaccepted/available (neutral grey) or failed (red): do not mark active or completed
+                pass
 
-        # Parse active task title & objective fractions in the right panel
-        right_rows = [
-            l for l in lines
-            if l["bounds"][0] >= w * 0.29 and h * 0.20 < l["bounds"][1] < h * 0.88
-        ]
-        right_rows.sort(key=lambda l: l["bounds"][1])
+        # Also record detail_task if it was scrolled out of the left list (e.g. Therapist '无主货物' scrolled off top)
+        if detail_task and detail_task["id"] not in seen_ids:
+            entry = {
+                "id": detail_task["id"],
+                "title": detail_task["title"],
+                "trader": detail_task["trader"],
+                "ocr_text": detail_task["title"],
+                "row_state": f"detail:{detail_status}",
+            }
+            if detail_status == "completed":
+                info["completed_tasks"].append(entry)
+                seen_ids.add(detail_task["id"])
+            elif detail_status == "active":
+                info["active_tasks"].append(entry)
+                seen_ids.add(detail_task["id"])
 
-        detail_task = None
-        for l in right_rows:
-            if l["bounds"][1] < h * 0.28:
-                m = match_task_title(l["text"], tasks, preferred_trader=info["trader"])
-                if m:
-                    detail_task = m
-                    break
-
-        if detail_task:
+        if detail_task and detail_status != "completed":
             obj_progress = []
             for l in right_rows:
                 if l["bounds"][1] < h * 0.42:
