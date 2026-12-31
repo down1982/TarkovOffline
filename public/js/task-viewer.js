@@ -785,9 +785,11 @@
     computeDynamicLayout(tasksToLayout) {
       const W = this.compactMode ? CARD_W_COMPACT : CARD_W_DETAIL;
       const H = this.compactMode ? CARD_H_COMPACT : CARD_H_DETAIL;
-      const COL_GAP = this.compactMode ? 26 : 24;
-      const ROW_GAP = this.compactMode ? 56 : 52;
-      const MAX_COLS = this.filterTrader === 'all' ? (this.compactMode ? 4 : 3) : (this.compactMode ? 5 : 4);
+      const COL_GAP = this.compactMode ? 26 : 22;
+      const ROW_GAP = this.compactMode ? 56 : 48;
+      const availW = Math.max(600, (this.viewW || 1200) - 80);
+      const fitDetailCols = Math.max(2, Math.min(4, Math.floor((availW + COL_GAP) / (W + COL_GAP))));
+      const MAX_COLS = this.filterTrader === 'all' ? (this.compactMode ? 4 : 3) : (this.compactMode ? 5 : fitDetailCols);
       const TRADER_GAP = 140;
 
       this.layoutPos.clear();
