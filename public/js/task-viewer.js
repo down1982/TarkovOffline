@@ -6,38 +6,56 @@
   const CARD_W_DETAIL = 312;
   const CARD_H_DETAIL = 188;
 
+  const OBJ_ICONS = {
+    kill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
+    give: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+    find: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    visit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>',
+    mark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 5h11l-2 4 2 4H5"/></svg>',
+    extract: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+    build: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.1-3.1a5.5 5.5 0 0 1-7.4 7.4l-6.6 6.6a2 2 0 1 1-2.8-2.8l6.6-6.6a5.5 5.5 0 0 1 7.4-7.4z"/></svg>',
+    level: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>'
+  };
+
   const OBJ_TYPE_MAP = {
-    shoot: { label: '击杀', cls: 'obj-tag-kill' },
-    giveItem: { label: '上交', cls: 'obj-tag-give' },
-    giveQuestItem: { label: '上交', cls: 'obj-tag-give' },
-    sellItem: { label: '出售', cls: 'obj-tag-give' },
-    findItem: { label: '寻找', cls: 'obj-tag-find' },
-    findQuestItem: { label: '寻找', cls: 'obj-tag-find' },
-    visit: { label: '探索', cls: 'obj-tag-find' },
-    mark: { label: '标记', cls: 'obj-tag-mark' },
-    plantItem: { label: '放置', cls: 'obj-tag-mark' },
-    plantQuestItem: { label: '放置', cls: 'obj-tag-mark' },
-    useItem: { label: '使用', cls: 'obj-tag-mark' },
-    extract: { label: '撤离', cls: 'obj-tag-extract' },
-    buildWeapon: { label: '改枪', cls: 'obj-tag-build' },
-    traderLevel: { label: '等级', cls: 'obj-tag-level' },
-    traderStanding: { label: '声望', cls: 'obj-tag-level' },
-    skill: { label: '技能', cls: 'obj-tag-level' },
-    experience: { label: '经验', cls: 'obj-tag-level' },
-    taskStatus: { label: '任务', cls: 'obj-tag-level' }
+    shoot: { label: '击杀', icon: 'kill', cls: 'obj-ico-kill' },
+    giveItem: { label: '上交', icon: 'give', cls: 'obj-ico-give' },
+    giveQuestItem: { label: '上交', icon: 'give', cls: 'obj-ico-give' },
+    sellItem: { label: '出售', icon: 'give', cls: 'obj-ico-give' },
+    findItem: { label: '寻找', icon: 'find', cls: 'obj-ico-find' },
+    findQuestItem: { label: '寻找', icon: 'find', cls: 'obj-ico-find' },
+    visit: { label: '探索', icon: 'visit', cls: 'obj-ico-find' },
+    mark: { label: '标记', icon: 'mark', cls: 'obj-ico-mark' },
+    plantItem: { label: '放置', icon: 'mark', cls: 'obj-ico-mark' },
+    plantQuestItem: { label: '放置', icon: 'mark', cls: 'obj-ico-mark' },
+    useItem: { label: '使用', icon: 'mark', cls: 'obj-ico-mark' },
+    extract: { label: '撤离', icon: 'extract', cls: 'obj-ico-extract' },
+    buildWeapon: { label: '改枪', icon: 'build', cls: 'obj-ico-build' },
+    traderLevel: { label: '等级', icon: 'level', cls: 'obj-ico-level' },
+    traderStanding: { label: '声望', icon: 'level', cls: 'obj-ico-level' },
+    skill: { label: '技能', icon: 'level', cls: 'obj-ico-level' },
+    experience: { label: '经验', icon: 'level', cls: 'obj-ico-level' },
+    taskStatus: { label: '任务', icon: 'level', cls: 'obj-ico-level' }
   };
 
   function classifyObjective(text, rawType) {
     if (rawType && OBJ_TYPE_MAP[rawType]) return OBJ_TYPE_MAP[rawType];
     const s = String(text || '');
-    if (/消灭|击杀|杀敌|爆头|击中|造成.*伤害|淘汰/.test(s)) return { label: '击杀', cls: 'obj-tag-kill' };
-    if (/上交|交付|移交|提供|支付/.test(s)) return { label: '上交', cls: 'obj-tag-give' };
-    if (/改装|组装|制造|生产/.test(s)) return { label: '改枪', cls: 'obj-tag-build' };
-    if (/标记|指示器|MS2000|无线电|摄像头|放置|藏匿|安放|埋藏|留置/.test(s)) return { label: '标记', cls: 'obj-tag-mark' };
-    if (/撤离|幸存/.test(s)) return { label: '撤离', cls: 'obj-tag-extract' };
-    if (/信任度|等级|技能|声望|达到/.test(s)) return { label: '等级', cls: 'obj-tag-level' };
-    if (/找到|获取|取得|发现|定位|探索|进入|抵达|前往|侦查|调查|查看/.test(s)) return { label: '寻找', cls: 'obj-tag-find' };
-    return { label: '目标', cls: 'obj-tag-level' };
+    if (/消灭|击杀|杀敌|爆头|击中|造成.*伤害|淘汰/.test(s)) return { label: '击杀', icon: 'kill', cls: 'obj-ico-kill' };
+    if (/上交|交付|移交|提供|支付/.test(s)) return { label: '上交', icon: 'give', cls: 'obj-ico-give' };
+    if (/改装|组装|制造|生产/.test(s)) return { label: '改枪', icon: 'build', cls: 'obj-ico-build' };
+    if (/标记|指示器|MS2000|无线电|摄像头|放置|藏匿|安放|埋藏|留置/.test(s)) return { label: '标记', icon: 'mark', cls: 'obj-ico-mark' };
+    if (/撤离|幸存/.test(s)) return { label: '撤离', icon: 'extract', cls: 'obj-ico-extract' };
+    if (/信任度|等级|技能|声望|达到/.test(s)) return { label: '等级', icon: 'level', cls: 'obj-ico-level' };
+    if (/进入|抵达|前往|侦查|调查|探索/.test(s)) return { label: '探索', icon: 'visit', cls: 'obj-ico-find' };
+    if (/找到|获取|取得|发现|定位|查看/.test(s)) return { label: '寻找', icon: 'find', cls: 'obj-ico-find' };
+    return { label: '目标', icon: 'level', cls: 'obj-ico-level' };
+  }
+
+  function renderObjIcon(text, rawType) {
+    const meta = classifyObjective(text, rawType);
+    const svg = OBJ_ICONS[meta.icon] || OBJ_ICONS.level;
+    return `<span class="obj-type-ico ${meta.cls}" title="${meta.label}" aria-label="${meta.label}">${svg}</span>`;
   }
 
   class TaskViewer {
@@ -1245,9 +1263,8 @@
         const clampCls = objCount === 1 ? 'clamp-4' : objCount === 2 ? 'clamp-2' : 'clamp-1';
         const objectivesHtml = !this.compactMode
           ? `<div class="tt-card-objs">${objs.slice(0, maxShown).map((o, idx) => {
-              const tag = classifyObjective(o, objTypes[idx]);
               const safeAttr = String(o).replace(/"/g, '&quot;');
-              return `<div class="tt-obj-row" title="${safeAttr}"><span class="obj-type-tag ${tag.cls}">${tag.label}</span><span class="tt-obj-text ${clampCls}">${o}</span></div>`;
+              return `<div class="tt-obj-row" title="${safeAttr}">${renderObjIcon(o, objTypes[idx])}<span class="tt-obj-text ${clampCls}">${o}</span></div>`;
             }).join('')}${objCount > maxShown ? `<div class="tt-obj-more">还有 ${objCount - maxShown} 项，点击查看全部</div>` : ''}</div>`
           : '';
 
@@ -1444,11 +1461,10 @@
         const objHtml = objs.length > 0
           ? objs.map((txt, idx) => {
               const checked = isDone || !!objProg[idx];
-              const tag = classifyObjective(txt, objTypes[idx]);
               return `
                 <label class="drawer-obj-item ${checked ? 'is-done' : ''}">
                   <input type="checkbox" data-drawer-obj="${idx}" ${checked ? 'checked' : ''}>
-                  <span class="obj-type-tag ${tag.cls}">${tag.label}</span>
+                  ${renderObjIcon(txt, objTypes[idx])}
                   <span class="drawer-obj-text">${txt}</span>
                 </label>
               `;
@@ -1587,11 +1603,10 @@
         const objTypes = t.objective_types || [];
         const objectivesHtml = (t.objectives || []).map((obj, idx) => {
           const checked = isDone || !!objProgress[idx];
-          const tag = classifyObjective(obj, objTypes[idx]);
           return `
             <label class="objective-item ${checked ? 'is-done' : ''}">
               <input type="checkbox" data-task-id="${id}" data-obj-idx="${idx}" ${checked ? 'checked' : ''}>
-              <span class="obj-type-tag ${tag.cls}">${tag.label}</span>
+              ${renderObjIcon(obj, objTypes[idx])}
               <span>${obj}</span>
             </label>
           `;

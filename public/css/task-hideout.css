@@ -531,57 +531,30 @@
   min-width: 0;
 }
 
-.obj-type-tag {
+.obj-type-ico {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  height: 18px;
-  padding: 0 5px;
-  margin-top: 1px;
-  border-radius: 4px;
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.2px;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
   flex-shrink: 0;
-  white-space: nowrap;
+  opacity: 0.9;
 }
 
-.obj-tag-kill {
-  background: rgba(248, 113, 113, 0.15);
-  color: #fca5a5;
+.obj-type-ico svg {
+  width: 13.5px;
+  height: 13.5px;
+  display: block;
 }
 
-.obj-tag-give {
-  background: rgba(203, 178, 124, 0.16);
-  color: #e2c992;
-}
-
-.obj-tag-find {
-  background: rgba(56, 189, 248, 0.15);
-  color: #7dd3fc;
-}
-
-.obj-tag-mark {
-  background: rgba(167, 139, 250, 0.16);
-  color: #c4b5fd;
-}
-
-.obj-tag-extract {
-  background: rgba(52, 211, 153, 0.15);
-  color: #6ee7b7;
-}
-
-.obj-tag-build {
-  background: rgba(129, 140, 248, 0.18);
-  color: #a5b4fc;
-}
-
-.obj-tag-level {
-  background: rgba(148, 163, 184, 0.15);
-  color: #cbd5e1;
-}
+.obj-ico-kill { color: #f87171; }
+.obj-ico-give { color: #d6ba80; }
+.obj-ico-find { color: #60c8fa; }
+.obj-ico-mark { color: #b794f6; }
+.obj-ico-extract { color: #4ade9d; }
+.obj-ico-build { color: #93a3fb; }
+.obj-ico-level { color: #94a3b8; }
 
 .tt-obj-text {
   flex: 1;
