@@ -13,6 +13,27 @@
   };
 
   const ACTIVE_MODE_KEY = 'tarkov_offline_active_mode';
+  const UI_PREFS_KEY = 'tarkov_offline_ui_prefs_v1';
+
+  const DEFAULT_UI_PREFS = {
+    activeView: 'view-tasks',
+    tasks: {
+      subview: 'tree',
+      filterTrader: 'Prapor',
+      filterStatus: 'all',
+      onlySeason: false,
+      onlyKappa: false,
+      hideCompleted: false,
+      compactMode: true
+    },
+    hideout: {
+      subview: 'stations',
+      matFilter: 'all'
+    },
+    collection: {
+      activeFilter: 'all'
+    }
+  };
 
   function normalizeMode(mode) {
     const m = String(mode || '').toLowerCase().trim();
@@ -106,6 +127,33 @@
       localStorage.setItem(ACTIVE_MODE_KEY, m);
       document.documentElement.dataset.mode = m;
       return m;
+    },
+
+    loadUiPrefs() {
+      const saved = safeParse(localStorage.getItem(UI_PREFS_KEY), {});
+      return {
+        activeView: typeof saved.activeView === 'string' ? saved.activeView : DEFAULT_UI_PREFS.activeView,
+        tasks: { ...DEFAULT_UI_PREFS.tasks, ...(saved.tasks && typeof saved.tasks === 'object' ? saved.tasks : {}) },
+        hideout: { ...DEFAULT_UI_PREFS.hideout, ...(saved.hideout && typeof saved.hideout === 'object' ? saved.hideout : {}) },
+        collection: { ...DEFAULT_UI_PREFS.collection, ...(saved.collection && typeof saved.collection === 'object' ? saved.collection : {}) }
+      };
+    },
+
+    saveUiPrefs(patch) {
+      if (!patch || typeof patch !== 'object') return this.loadUiPrefs();
+      const cur = this.loadUiPrefs();
+      const next = {
+        activeView: typeof patch.activeView === 'string' ? patch.activeView : cur.activeView,
+        tasks: patch.tasks ? { ...cur.tasks, ...patch.tasks } : cur.tasks,
+        hideout: patch.hideout ? { ...cur.hideout, ...patch.hideout } : cur.hideout,
+        collection: patch.collection ? { ...cur.collection, ...patch.collection } : cur.collection
+      };
+      try {
+        localStorage.setItem(UI_PREFS_KEY, JSON.stringify(next));
+      } catch (e) {
+        console.warn('Failed to save UI prefs:', e);
+      }
+      return next;
     },
 
     loadTasks(mode = this.getActiveMode()) {

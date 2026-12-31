@@ -122,12 +122,72 @@
     }
 
     async init() {
+      this.loadUiPrefs();
       this.loadProgress();
       await this.loadData();
+      // Validate restored trader exists in tradersList (or 'all')
+      if (this.filterTrader !== 'all') {
+        const validTraders = new Set(this.tradersList.map(tr => this.traderShortName(tr)));
+        if (validTraders.size > 0 && !validTraders.has(this.filterTrader)) {
+          this.filterTrader = 'Prapor';
+        }
+      }
       this.initCanvas();
+      this.syncFilterControlsUI();
       this.bindEvents();
       this.buildTraderTabs();
       this.render({ fit: true });
+    }
+
+    loadUiPrefs() {
+      if (!window.TarkovStore || typeof window.TarkovStore.loadUiPrefs !== 'function') return;
+      const prefs = window.TarkovStore.loadUiPrefs().tasks || {};
+      if (prefs.subview === 'tree' || prefs.subview === 'list') this.subview = prefs.subview;
+      if (typeof prefs.filterTrader === 'string' && prefs.filterTrader) this.filterTrader = prefs.filterTrader;
+      if (['all', 'in_progress', 'available', 'completed', 'locked'].includes(prefs.filterStatus)) {
+        this.filterStatus = prefs.filterStatus;
+      }
+      if (typeof prefs.onlySeason === 'boolean') this.onlySeason = prefs.onlySeason;
+      if (typeof prefs.onlyKappa === 'boolean') this.onlyKappa = prefs.onlyKappa;
+      if (typeof prefs.hideCompleted === 'boolean') this.hideCompleted = prefs.hideCompleted;
+      if (typeof prefs.compactMode === 'boolean') this.compactMode = prefs.compactMode;
+    }
+
+    saveUiPrefs() {
+      if (!window.TarkovStore || typeof window.TarkovStore.saveUiPrefs !== 'function') return;
+      window.TarkovStore.saveUiPrefs({
+        tasks: {
+          subview: this.subview,
+          filterTrader: this.filterTrader,
+          filterStatus: this.filterStatus,
+          onlySeason: this.onlySeason,
+          onlyKappa: this.onlyKappa,
+          hideCompleted: this.hideCompleted,
+          compactMode: this.compactMode
+        }
+      });
+    }
+
+    syncFilterControlsUI() {
+      document.querySelectorAll('[data-task-subview]').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.taskSubview === this.subview);
+      });
+      const traderSelect = document.getElementById('task-filter-trader');
+      if (traderSelect) traderSelect.value = this.filterTrader;
+      const statusSelect = document.getElementById('task-filter-status');
+      if (statusSelect) statusSelect.value = this.filterStatus;
+
+      const syncToggle = (id, checkedVal, activeClassVal) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el.type === 'checkbox') el.checked = !!checkedVal;
+        el.classList.toggle('is-active', !!activeClassVal);
+      };
+      syncToggle('task-season-toggle', this.onlySeason, this.onlySeason);
+      syncToggle('task-kappa-toggle', this.onlyKappa, this.onlyKappa);
+      syncToggle('task-hide-completed-toggle', this.hideCompleted, this.hideCompleted);
+      syncToggle('task-compact-toggle', !this.compactMode, this.compactMode);
+      this.updateFilterBadge();
     }
 
     loadProgress() {
@@ -468,6 +528,7 @@
 
     setTrader(traderShort, { fit = true } = {}) {
       this.filterTrader = traderShort;
+      this.saveUiPrefs();
       const sel = document.getElementById('task-filter-trader');
       if (sel) sel.value = traderShort;
 
@@ -500,6 +561,7 @@
           document.querySelectorAll('[data-task-subview]').forEach(b => b.classList.remove('is-active'));
           btn.classList.add('is-active');
           this.subview = btn.dataset.taskSubview;
+          this.saveUiPrefs();
           this.render({ fit: true });
         });
       });
@@ -517,6 +579,7 @@
       if (statusSelect) {
         statusSelect.addEventListener('change', (e) => {
           this.filterStatus = e.target.value;
+          this.saveUiPrefs();
           this.render({ fit: true });
         });
       }
@@ -544,6 +607,7 @@
         const onSeason = () => {
           this.onlySeason = seasonEl.type === 'checkbox' ? seasonEl.checked : !this.onlySeason;
           seasonEl.classList.toggle('is-active', this.onlySeason);
+          this.saveUiPrefs();
           this.updateFilterBadge();
           this.updateTraderTabCounts();
           this.render({ fit: true });
@@ -556,6 +620,7 @@
         const onKappa = () => {
           this.onlyKappa = kappaEl.type === 'checkbox' ? kappaEl.checked : !this.onlyKappa;
           kappaEl.classList.toggle('is-active', this.onlyKappa);
+          this.saveUiPrefs();
           this.updateFilterBadge();
           this.updateTraderTabCounts();
           this.render({ fit: true });
@@ -568,6 +633,7 @@
         const onHideDone = () => {
           this.hideCompleted = hideDoneEl.type === 'checkbox' ? hideDoneEl.checked : !this.hideCompleted;
           hideDoneEl.classList.toggle('is-active', this.hideCompleted);
+          this.saveUiPrefs();
           this.updateFilterBadge();
           this.render({ fit: true });
         };
@@ -579,6 +645,7 @@
         const onDetail = () => {
           this.compactMode = detailEl.type === 'checkbox' ? !detailEl.checked : !this.compactMode;
           detailEl.classList.toggle('is-active', this.compactMode);
+          this.saveUiPrefs();
           this.updateFilterBadge();
           if (this.subview === 'tree') {
             this.renderTree({ fit: true });
@@ -1586,6 +1653,7 @@
       }
       if (this.subview !== 'tree') {
         this.subview = 'tree';
+        this.saveUiPrefs();
         document.querySelectorAll('[data-task-subview]').forEach(p => p.classList.toggle('is-active', p.dataset.taskSubview === 'tree'));
         this.render({ fit: false });
       }

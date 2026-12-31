@@ -16,8 +16,41 @@
       this.searchQuery = '';
 
       this.initElements();
+      this.loadUiPrefs();
       this.loadStorage();
+      this.syncControlsUI();
       this.bindEvents();
+    }
+
+    loadUiPrefs() {
+      if (!window.TarkovStore || typeof window.TarkovStore.loadUiPrefs !== 'function') return;
+      const prefs = window.TarkovStore.loadUiPrefs().collection || {};
+      if (typeof prefs.activeFilter === 'string' && prefs.activeFilter) {
+        this.activeFilter = prefs.activeFilter;
+      }
+    }
+
+    saveUiPrefs() {
+      if (!window.TarkovStore || typeof window.TarkovStore.saveUiPrefs !== 'function') return;
+      window.TarkovStore.saveUiPrefs({
+        collection: { activeFilter: this.activeFilter }
+      });
+    }
+
+    syncControlsUI() {
+      if (!this.filterButtons) return;
+      let matched = false;
+      this.filterButtons.forEach(btn => {
+        const isAct = btn.dataset.collectionFilter === this.activeFilter;
+        if (isAct) matched = true;
+        btn.classList.toggle('is-active', isAct);
+      });
+      if (!matched) {
+        this.activeFilter = 'all';
+        this.filterButtons.forEach(btn => {
+          btn.classList.toggle('is-active', btn.dataset.collectionFilter === 'all');
+        });
+      }
     }
 
     initElements() {
@@ -105,6 +138,7 @@
             this.filterButtons.forEach(b => b.classList.remove('is-active'));
             btn.classList.add('is-active');
             this.activeFilter = btn.dataset.collectionFilter;
+            this.saveUiPrefs();
             this.render();
           });
         });

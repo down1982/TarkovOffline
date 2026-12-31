@@ -61,20 +61,25 @@
       }));
     }
 
-    function switchView(targetViewId) {
-      currentView = targetViewId;
+    function switchView(targetViewId, { persist = true } = {}) {
+      const validIds = new Set(Array.from(viewContainers).map(v => v.id));
+      const resolved = validIds.has(targetViewId) ? targetViewId : 'view-tasks';
+      currentView = resolved;
+      if (persist && store && typeof store.saveUiPrefs === 'function') {
+        store.saveUiPrefs({ activeView: resolved });
+      }
       navTabs.forEach((tab) => {
-        tab.classList.toggle('is-active', tab.dataset.target === targetViewId);
+        tab.classList.toggle('is-active', tab.dataset.target === resolved);
       });
       viewContainers.forEach((view) => {
-        view.classList.toggle('is-active', view.id === targetViewId);
+        view.classList.toggle('is-active', view.id === resolved);
       });
 
-      if (targetViewId === 'view-tasks') {
+      if (resolved === 'view-tasks') {
         taskViewer.render();
-      } else if (targetViewId === 'view-hideout') {
+      } else if (resolved === 'view-hideout') {
         hideoutViewer.render();
-      } else if (targetViewId === 'view-collection') {
+      } else if (resolved === 'view-collection') {
         collectionViewer.refresh();
       }
     }
@@ -127,7 +132,10 @@
       });
     });
 
-    switchView('view-tasks');
+    const savedView = store && typeof store.loadUiPrefs === 'function'
+      ? store.loadUiPrefs().activeView
+      : 'view-tasks';
+    switchView(savedView, { persist: false });
 
     const spotlightBtn = document.getElementById('header-spotlight-btn');
     if (spotlightBtn) {

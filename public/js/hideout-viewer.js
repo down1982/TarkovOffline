@@ -24,10 +24,43 @@
     }
 
     async init() {
+      this.loadUiPrefs();
       this.loadProgress();
       await this.loadData();
+      this.syncControlsUI();
       this.bindEvents();
       this.render();
+    }
+
+    loadUiPrefs() {
+      if (!window.TarkovStore || typeof window.TarkovStore.loadUiPrefs !== 'function') return;
+      const prefs = window.TarkovStore.loadUiPrefs().hideout || {};
+      if (prefs.subview === 'stations' || prefs.subview === 'materials') {
+        this.subview = prefs.subview;
+      }
+      if (prefs.matFilter === 'all' || prefs.matFilter === 'next') {
+        this.matFilter = prefs.matFilter;
+      }
+    }
+
+    saveUiPrefs() {
+      if (!window.TarkovStore || typeof window.TarkovStore.saveUiPrefs !== 'function') return;
+      window.TarkovStore.saveUiPrefs({
+        hideout: {
+          subview: this.subview,
+          matFilter: this.matFilter
+        }
+      });
+    }
+
+    syncControlsUI() {
+      document.querySelectorAll('[data-hideout-subview]').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.hideoutSubview === this.subview);
+      });
+      const matFilterSelect = document.getElementById('hideout-mat-filter');
+      if (matFilterSelect) {
+        matFilterSelect.value = this.matFilter;
+      }
     }
 
     loadProgress() {
@@ -120,6 +153,7 @@
           document.querySelectorAll('[data-hideout-subview]').forEach(b => b.classList.remove('is-active'));
           btn.classList.add('is-active');
           this.subview = btn.dataset.hideoutSubview;
+          this.saveUiPrefs();
           this.render();
         });
       });
@@ -129,6 +163,7 @@
       if (matFilterSelect) {
         matFilterSelect.addEventListener('change', (e) => {
           this.matFilter = e.target.value;
+          this.saveUiPrefs();
           this.renderMaterials();
         });
       }
