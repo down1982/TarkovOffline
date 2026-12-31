@@ -184,18 +184,18 @@ def parse_screenshot(
         "hideout_levels": {},
     }
 
-    # 1. Extract version & mode (bottom-left)
-    ver_m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)+)\s*\|?\s*(PvPS|PvE|PvP)", full_text, re.IGNORECASE)
+    # 1. Extract version & mode (bottom-left: supports "1.4.0.1.49629 | PvP S", "PvPS", "PvE", "PvP")
+    ver_m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)+)\s*\|?\s*(PvP\s*S|PvE|PvP)", full_text, re.IGNORECASE)
     if ver_m:
         info["version"] = ver_m.group(1)
-        info["mode"] = ver_m.group(2).lower()
+        info["mode"] = re.sub(r"\s+", "", ver_m.group(2)).lower()
     else:
         for l in lines:
             x1, y1, _, _ = l["bounds"]
-            if y1 > h * 0.88 and x1 < w * 0.25:
-                m2 = re.search(r"(PvPS|PvE|PvP)", l["text"], re.IGNORECASE)
+            if y1 > h * 0.88 and x1 < w * 0.30:
+                m2 = re.search(r"(PvP\s*S|PvE|PvP)", l["text"], re.IGNORECASE)
                 if m2:
-                    info["mode"] = m2.group(1).lower()
+                    info["mode"] = re.sub(r"\s+", "", m2.group(1)).lower()
 
     # 2. Extract player level (top-right PMC level badge or '商人当前态度' row, NOT '下一信任度等级')
     for l in lines:

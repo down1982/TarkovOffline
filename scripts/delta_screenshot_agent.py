@@ -106,6 +106,30 @@ def collect_dir_stats(directories: list) -> dict:
     return stats
 
 
+def read_compressed_image_bytes(img_path: Path) -> bytes:
+    """Compress large uncompressed PNGs (e.g. PixPin 2K/4K screenshots) to crisp JPEG if Pillow is available."""
+    raw = img_path.read_bytes()
+    if not raw or len(raw) <= 1_500_000:
+        return raw
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        with Image.open(BytesIO(raw)) as im:
+            im = im.convert("RGB")
+            max_side = 2560
+            if max(im.size) > max_side:
+                im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buf = BytesIO()
+            im.save(buf, format="JPEG", quality=88, optimize=True)
+            compressed = buf.getvalue()
+            if len(compressed) < len(raw):
+                return compressed
+    except Exception:
+        pass
+    return raw
+
+
 def scan_files(directories: list, processed: dict, scope: str, fallback_mode: str, host: str):
     queue = []
     for d in directories:
@@ -135,9 +159,9 @@ def scan_files(directories: list, processed: dict, scope: str, fallback_mode: st
 
     for idx, (img_path, key, sig, label) in enumerate(queue, 1):
         try:
-            # Wait briefly if file is still being written by Steam/OS screenshot tool
-            time.sleep(0.2)
-            raw = img_path.read_bytes()
+            # Wait briefly if file is still being written by Steam/PixPin screenshot tool
+            time.sleep(0.25)
+            raw = read_compressed_image_bytes(img_path)
             if not raw:
                 continue
 

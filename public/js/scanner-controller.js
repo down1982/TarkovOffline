@@ -403,10 +403,45 @@
 
     processFile(file) {
       const reader = new FileReader();
-      reader.onload = (e) => {
-        this.sendToOCR(e.target.result);
+      reader.onload = async (e) => {
+        const dataUrl = e.target.result;
+        const compressed = await this.compressDataUrl(dataUrl, file.size || 0);
+        this.sendToOCR(compressed);
       };
       reader.readAsDataURL(file);
+    }
+
+    compressDataUrl(dataUrl, rawSize) {
+      // Compress large PNGs (e.g. PixPin 2K/4K screenshots > 1.2 MB) to crisp JPEG before upload
+      if (rawSize > 0 && rawSize < 1200000 && dataUrl.startsWith('data:image/jpeg')) {
+        return Promise.resolve(dataUrl);
+      }
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxSide = 2560;
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (w > maxSide || h > maxSide) {
+              const ratio = Math.min(maxSide / w, maxSide / h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const jpeg = canvas.toDataURL('image/jpeg', 0.88);
+            resolve(jpeg.length < dataUrl.length ? jpeg : dataUrl);
+          } catch (_) {
+            resolve(dataUrl);
+          }
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
     }
 
     async sendToOCR(base64Image) {

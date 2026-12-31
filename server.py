@@ -22,7 +22,7 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 SYNC_FILE = os.environ.get("TARKOV_SYNC_FILE", os.path.join(DATA_DIR, "progress_save.json"))
 WATCHER_CONFIG_FILE = os.environ.get("TARKOV_WATCHER_CONFIG", os.path.join(DATA_DIR, "watcher_config.json"))
 MAX_SYNC_BYTES = 2 * 1024 * 1024  # 2 MB safety cap
-MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MB safety cap for screenshots
+MAX_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MB safety cap for uncompressed PixPin 2K/4K PNGs
 
 DEFAULT_WATCHER_CONFIG = {
     "desktopBase": r"C:\Users\ASUS\Desktop",
@@ -129,7 +129,7 @@ def save_sync_payload(raw_bytes: bytes):
 
 
 def normalize_mode(mode: str) -> str:
-    m = str(mode or "").lower().strip()
+    m = str(mode or "").lower().replace(" ", "").strip()
     if m in ("pvps", "pvp-season", "season", "seasonal"):
         return "pvps"
     if m in ("pvp", "regular"):
