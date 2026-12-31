@@ -353,10 +353,12 @@ def sync_from_json_api(cache_dir=None):
             faction = "all"
 
         objectives = []
+        objective_types = []
         for obj in raw.get("objectives", []):
             txt = format_objective_text(obj, zh)
             if txt and txt not in objectives:
                 objectives.append(txt)
+                objective_types.append(str(obj.get("type") or ""))
 
         wiki_url = raw.get("wikiLink") or f"https://escapefromtarkov.fandom.com/wiki/Special:Search?query={urllib.parse.quote(title)}"
 
@@ -371,6 +373,7 @@ def sync_from_json_api(cache_dir=None):
             "base_x": 0.0,
             "base_y": 0.0,
             "objectives": objectives,
+            "objective_types": objective_types,
             "is_kappa": bool(raw.get("kappaRequired", False)),
             "wiki_url": wiki_url,
         })
@@ -402,6 +405,7 @@ def sync_from_json_api(cache_dir=None):
                 "base_x": 0.0,
                 "base_y": 0.0,
                 "objectives": ev["objectives"],
+                "objective_types": ["giveItem"] * len(ev["objectives"]),
                 "is_kappa": ev["is_kappa"],
                 "is_event": True,
                 "wiki_url": ev["wiki_url"],

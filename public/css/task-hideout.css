@@ -519,42 +519,87 @@
   border: 1px solid rgba(255, 255, 255, 0.055);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   flex: 1;
   overflow: hidden;
 }
 
-.tt-obj-line {
-  position: relative;
-  padding-left: 11px;
-  font-size: 12.5px;
-  line-height: 1.42;
-  color: #d6deea;
+.tt-obj-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.obj-type-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 18px;
+  padding: 0 5px;
+  margin-top: 1px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  flex-shrink: 0;
   white-space: nowrap;
+}
+
+.obj-tag-kill {
+  background: rgba(248, 113, 113, 0.15);
+  color: #fca5a5;
+}
+
+.obj-tag-give {
+  background: rgba(203, 178, 124, 0.16);
+  color: #e2c992;
+}
+
+.obj-tag-find {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+}
+
+.obj-tag-mark {
+  background: rgba(167, 139, 250, 0.16);
+  color: #c4b5fd;
+}
+
+.obj-tag-extract {
+  background: rgba(52, 211, 153, 0.15);
+  color: #6ee7b7;
+}
+
+.obj-tag-build {
+  background: rgba(129, 140, 248, 0.18);
+  color: #a5b4fc;
+}
+
+.obj-tag-level {
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+}
+
+.tt-obj-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.44;
+  color: #d6deea;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
 }
 
-.tt-obj-line::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 7px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #64748b;
-}
+.tt-obj-text.clamp-1 { -webkit-line-clamp: 1; }
+.tt-obj-text.clamp-2 { -webkit-line-clamp: 2; }
+.tt-obj-text.clamp-4 { -webkit-line-clamp: 4; }
 
-.tt-card.is-available .tt-obj-line::before {
-  background: var(--accent-sand);
-}
-
-.tt-card.is-in-progress .tt-obj-line::before {
-  background: var(--accent-sky);
-}
-
-.tt-card.is-locked .tt-obj-line {
+.tt-card.is-locked .tt-obj-text {
   color: #9aa8bc;
 }
 
@@ -563,6 +608,11 @@
   padding-top: 2px;
   font-size: 11px;
   color: #8b9bb2;
+}
+
+.drawer-obj-text {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Custom Bounded Scrollbars for Task Canvas */

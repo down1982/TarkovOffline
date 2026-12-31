@@ -3,8 +3,42 @@
 
   const CARD_W_COMPACT = 236;
   const CARD_H_COMPACT = 74;
-  const CARD_W_DETAIL = 304;
-  const CARD_H_DETAIL = 172;
+  const CARD_W_DETAIL = 312;
+  const CARD_H_DETAIL = 188;
+
+  const OBJ_TYPE_MAP = {
+    shoot: { label: '击杀', cls: 'obj-tag-kill' },
+    giveItem: { label: '上交', cls: 'obj-tag-give' },
+    giveQuestItem: { label: '上交', cls: 'obj-tag-give' },
+    sellItem: { label: '出售', cls: 'obj-tag-give' },
+    findItem: { label: '寻找', cls: 'obj-tag-find' },
+    findQuestItem: { label: '寻找', cls: 'obj-tag-find' },
+    visit: { label: '探索', cls: 'obj-tag-find' },
+    mark: { label: '标记', cls: 'obj-tag-mark' },
+    plantItem: { label: '放置', cls: 'obj-tag-mark' },
+    plantQuestItem: { label: '放置', cls: 'obj-tag-mark' },
+    useItem: { label: '使用', cls: 'obj-tag-mark' },
+    extract: { label: '撤离', cls: 'obj-tag-extract' },
+    buildWeapon: { label: '改枪', cls: 'obj-tag-build' },
+    traderLevel: { label: '等级', cls: 'obj-tag-level' },
+    traderStanding: { label: '声望', cls: 'obj-tag-level' },
+    skill: { label: '技能', cls: 'obj-tag-level' },
+    experience: { label: '经验', cls: 'obj-tag-level' },
+    taskStatus: { label: '任务', cls: 'obj-tag-level' }
+  };
+
+  function classifyObjective(text, rawType) {
+    if (rawType && OBJ_TYPE_MAP[rawType]) return OBJ_TYPE_MAP[rawType];
+    const s = String(text || '');
+    if (/消灭|击杀|杀敌|爆头|击中|造成.*伤害|淘汰/.test(s)) return { label: '击杀', cls: 'obj-tag-kill' };
+    if (/上交|交付|移交|提供|支付/.test(s)) return { label: '上交', cls: 'obj-tag-give' };
+    if (/改装|组装|制造|生产/.test(s)) return { label: '改枪', cls: 'obj-tag-build' };
+    if (/标记|指示器|MS2000|无线电|摄像头|放置|藏匿|安放|埋藏|留置/.test(s)) return { label: '标记', cls: 'obj-tag-mark' };
+    if (/撤离|幸存/.test(s)) return { label: '撤离', cls: 'obj-tag-extract' };
+    if (/信任度|等级|技能|声望|达到/.test(s)) return { label: '等级', cls: 'obj-tag-level' };
+    if (/找到|获取|取得|发现|定位|探索|进入|抵达|前往|侦查|调查|查看/.test(s)) return { label: '寻找', cls: 'obj-tag-find' };
+    return { label: '目标', cls: 'obj-tag-level' };
+  }
 
   class TaskViewer {
     constructor() {
@@ -1204,9 +1238,17 @@
         el.style.width = `${pos.w}px`;
         el.style.height = `${pos.h}px`;
 
-        const objCount = (task.objectives || []).length;
+        const objs = task.objectives || [];
+        const objTypes = task.objective_types || [];
+        const objCount = objs.length;
+        const maxShown = objCount <= 2 ? objCount : 3;
+        const clampCls = objCount === 1 ? 'clamp-4' : objCount === 2 ? 'clamp-2' : 'clamp-1';
         const objectivesHtml = !this.compactMode
-          ? `<div class="tt-card-objs">${(task.objectives || []).slice(0, 3).map(o => `<div class="tt-obj-line" title="${o.replace(/"/g, '&quot;')}">${o}</div>`).join('')}${objCount > 3 ? `<div class="tt-obj-more">还有 ${objCount - 3} 项，点击查看全部</div>` : ''}</div>`
+          ? `<div class="tt-card-objs">${objs.slice(0, maxShown).map((o, idx) => {
+              const tag = classifyObjective(o, objTypes[idx]);
+              const safeAttr = String(o).replace(/"/g, '&quot;');
+              return `<div class="tt-obj-row" title="${safeAttr}"><span class="obj-type-tag ${tag.cls}">${tag.label}</span><span class="tt-obj-text ${clampCls}">${o}</span></div>`;
+            }).join('')}${objCount > maxShown ? `<div class="tt-obj-more">还有 ${objCount - maxShown} 项，点击查看全部</div>` : ''}</div>`
           : '';
 
         el.innerHTML = `
@@ -1398,13 +1440,16 @@
       const bodyEl = document.getElementById('drawer-body');
       if (bodyEl) {
         const objs = task.objectives || [];
+        const objTypes = task.objective_types || [];
         const objHtml = objs.length > 0
           ? objs.map((txt, idx) => {
               const checked = isDone || !!objProg[idx];
+              const tag = classifyObjective(txt, objTypes[idx]);
               return `
                 <label class="drawer-obj-item ${checked ? 'is-done' : ''}">
                   <input type="checkbox" data-drawer-obj="${idx}" ${checked ? 'checked' : ''}>
-                  <span>${txt}</span>
+                  <span class="obj-type-tag ${tag.cls}">${tag.label}</span>
+                  <span class="drawer-obj-text">${txt}</span>
                 </label>
               `;
             }).join('')
@@ -1539,11 +1584,14 @@
         const fracLabel = this.getObjectiveFractionLabel(id);
         const objProgress = this.progress.objectives[id] || {};
 
+        const objTypes = t.objective_types || [];
         const objectivesHtml = (t.objectives || []).map((obj, idx) => {
           const checked = isDone || !!objProgress[idx];
+          const tag = classifyObjective(obj, objTypes[idx]);
           return `
             <label class="objective-item ${checked ? 'is-done' : ''}">
               <input type="checkbox" data-task-id="${id}" data-obj-idx="${idx}" ${checked ? 'checked' : ''}>
+              <span class="obj-type-tag ${tag.cls}">${tag.label}</span>
               <span>${obj}</span>
             </label>
           `;
