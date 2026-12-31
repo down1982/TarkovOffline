@@ -372,9 +372,8 @@
 }
 
 .tt-card.is-locked {
-  background: #13171d;
-  border-color: rgba(255, 255, 255, 0.055);
-  opacity: 0.72;
+  background: #13171e;
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 .tt-card.is-dimmed {
@@ -409,6 +408,12 @@
   gap: 6px;
 }
 
+.tt-card.is-detailed .tt-card-main {
+  justify-content: flex-start;
+  padding: 12px 13px;
+  gap: 7px;
+}
+
 .tt-card-row1 {
   display: flex;
   align-items: center;
@@ -425,9 +430,14 @@
   text-overflow: ellipsis;
 }
 
+.tt-card.is-detailed .tt-card-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .tt-card.is-in-progress .tt-card-title { color: #e0f2fe; }
 .tt-card.is-completed .tt-card-title { color: #a7f3d0; }
-.tt-card.is-locked .tt-card-title { color: #94a3b8; }
+.tt-card.is-locked .tt-card-title { color: #cbd5e1; }
 
 .tt-check-btn {
   width: 19px;
@@ -502,25 +512,57 @@
 }
 
 .tt-card-objs {
-  margin-top: 2px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(9, 12, 17, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.055);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
+  flex: 1;
+  overflow: hidden;
 }
 
 .tt-obj-line {
-  font-size: 11px;
-  color: var(--text-muted);
+  position: relative;
+  padding-left: 11px;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: #d6deea;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.tt-obj-line::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.tt-card.is-available .tt-obj-line::before {
+  background: var(--accent-sand);
+}
+
+.tt-card.is-in-progress .tt-obj-line::before {
+  background: var(--accent-sky);
+}
+
+.tt-card.is-locked .tt-obj-line {
+  color: #9aa8bc;
+}
+
 .tt-obj-more {
-  font-size: 10.5px;
-  color: var(--text-dim);
+  margin-top: auto;
+  padding-top: 2px;
+  font-size: 11px;
+  color: #8b9bb2;
 }
 
 /* Custom Bounded Scrollbars for Task Canvas */

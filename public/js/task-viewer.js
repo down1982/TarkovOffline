@@ -3,8 +3,8 @@
 
   const CARD_W_COMPACT = 236;
   const CARD_H_COMPACT = 74;
-  const CARD_W_DETAIL = 268;
-  const CARD_H_DETAIL = 156;
+  const CARD_W_DETAIL = 304;
+  const CARD_H_DETAIL = 172;
 
   class TaskViewer {
     constructor() {
@@ -785,9 +785,9 @@
     computeDynamicLayout(tasksToLayout) {
       const W = this.compactMode ? CARD_W_COMPACT : CARD_W_DETAIL;
       const H = this.compactMode ? CARD_H_COMPACT : CARD_H_DETAIL;
-      const COL_GAP = 26;
-      const ROW_GAP = 56;
-      const MAX_COLS = this.filterTrader === 'all' ? 4 : 5;
+      const COL_GAP = this.compactMode ? 26 : 24;
+      const ROW_GAP = this.compactMode ? 56 : 52;
+      const MAX_COLS = this.filterTrader === 'all' ? (this.compactMode ? 4 : 3) : (this.compactMode ? 5 : 4);
       const TRADER_GAP = 140;
 
       this.layoutPos.clear();
@@ -1008,7 +1008,10 @@
       const scaleY = (vh - pad * 2) / contentH;
       // In single-trader focus mode, prioritize crisp readable card text (fit width, scroll down gently)
       if (this.filterTrader !== 'all') {
-        this.scale = Math.min(Math.max(scaleX, 0.68), 1.0);
+        const minSingleScale = this.compactMode ? 0.72 : 0.88;
+        this.scale = Math.min(Math.max(scaleX, minSingleScale), 1.0);
+        // Snap near-1.0 scales to exact 1.0 for razor-sharp native font rendering
+        if (this.scale >= 0.94) this.scale = 1.0;
       } else {
         this.scale = Math.min(Math.max(Math.min(scaleX, scaleY), 0.45), 1.0);
       }
@@ -1032,7 +1035,11 @@
     applyTransform() {
       const world = document.getElementById('task-tree-world');
       if (world) {
-        world.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
+        const rx = Math.round(this.tx);
+        const ry = Math.round(this.ty);
+        world.style.transform = this.scale === 1
+          ? `translate3d(${rx}px, ${ry}px, 0)`
+          : `translate3d(${rx}px, ${ry}px, 0) scale(${this.scale})`;
       }
       this.updateScrollbars();
     }
@@ -1197,7 +1204,7 @@
 
         const objCount = (task.objectives || []).length;
         const objectivesHtml = !this.compactMode
-          ? `<div class="tt-card-objs">${(task.objectives || []).slice(0, 3).map(o => `<div class="tt-obj-line">${o}</div>`).join('')}${objCount > 3 ? `<div class="tt-obj-more">+ 还有 ${objCount - 3} 项…</div>` : ''}</div>`
+          ? `<div class="tt-card-objs">${(task.objectives || []).slice(0, 3).map(o => `<div class="tt-obj-line" title="${o.replace(/"/g, '&quot;')}">${o}</div>`).join('')}${objCount > 3 ? `<div class="tt-obj-more">还有 ${objCount - 3} 项，点击查看全部</div>` : ''}</div>`
           : '';
 
         el.innerHTML = `
