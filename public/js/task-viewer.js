@@ -625,7 +625,7 @@
       const H = this.compactMode ? CARD_H_COMPACT : CARD_H_DETAIL;
       const COL_GAP = 26;
       const ROW_GAP = 56;
-      const MAX_COLS = this.filterTrader === 'all' ? 4 : 6;
+      const MAX_COLS = this.filterTrader === 'all' ? 4 : 5;
       const TRADER_GAP = 140;
 
       this.layoutPos.clear();
@@ -755,9 +755,12 @@
           yCursor += 28;
         }
 
-        // Section B: Standalone / Independent Tasks (compact clean grid below — ZERO crossing lines!)
+        // Section B: Standalone / Independent Tasks (in-progress first, then events, level, kappa)
         if (soloTasks.length > 0) {
           soloTasks.sort((a, b) => {
+            const pa = this.isTaskInProgress(a.id) ? 1 : 0;
+            const pb = this.isTaskInProgress(b.id) ? 1 : 0;
+            if (pa !== pb) return pb - pa;
             if (!!a.is_event !== !!b.is_event) return a.is_event ? -1 : 1;
             const la = this.parseLevelNum(a.level);
             const lb = this.parseLevelNum(b.level);
@@ -765,7 +768,7 @@
             return (b.is_kappa ? 1 : 0) - (a.is_kappa ? 1 : 0) || a.title.localeCompare(b.title);
           });
 
-          const soloCols = Math.min(soloTasks.length, Math.max(MAX_COLS, this.filterTrader === 'all' ? 4 : 6));
+          const soloCols = Math.min(soloTasks.length, MAX_COLS);
           maxBlockW = Math.max(maxBlockW, soloCols * (W + COL_GAP) - COL_GAP);
 
           if (this.filterTrader !== 'all') {
@@ -849,7 +852,7 @@
       const scaleY = (vh - pad * 2) / contentH;
       // In single-trader focus mode, prioritize crisp readable card text (fit width, scroll down gently)
       if (this.filterTrader !== 'all') {
-        this.scale = Math.min(Math.max(scaleX, 0.72), 1.0);
+        this.scale = Math.min(Math.max(scaleX, 0.68), 1.0);
       } else {
         this.scale = Math.min(Math.max(Math.min(scaleX, scaleY), 0.45), 1.0);
       }
@@ -1164,6 +1167,11 @@
     openDrawer(taskId) {
       const id = String(taskId);
       if (!this.tasksMap.has(id)) return;
+      const filterPop = document.getElementById('task-filter-popover');
+      const filterBtn = document.getElementById('task-filter-popover-btn');
+      if (filterPop) filterPop.classList.remove('is-open');
+      if (filterBtn) filterBtn.setAttribute('aria-expanded', 'false');
+
       this.selectedTaskId = id;
       this.updateTreeNodeStates();
       this.applyFocusChain(id);

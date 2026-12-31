@@ -320,7 +320,7 @@
             </div>
 
             <button type="button" class="btn-upgrade-station" data-upgrade-station="${s.id}" data-target-level="${activeTabLevel}">
-              ${isCurrentTabDone ? `✔ 已达成 Lv.${activeTabLevel} (点击撤销至 Lv.${activeTabLevel - 1})` : `⭐ 升级至 Lv.${activeTabLevel}`}
+              ${isCurrentTabDone ? `已达成 Lv.${activeTabLevel}（点击撤销）` : `升级至 Lv.${activeTabLevel}`}
             </button>
           </div>
         `;
