@@ -74,6 +74,7 @@
       this.filterTrader = 'Prapor'; // Default single-trader focus so tree stays clean & readable
       this.filterStatus = 'all';
       this.filterMode = window.TarkovStore ? window.TarkovStore.getActiveMode() : 'pve'; // 'pve' | 'pvp' | 'pvps'
+      this.onlySeason = false;
       this.onlyKappa = false;
       this.hideCompleted = false;
       this.compactMode = true;
@@ -276,6 +277,7 @@
         const id = String(t.id);
         if (this.filterTrader !== 'all' && t.trader !== this.filterTrader) return false;
 
+        if (this.onlySeason && !t.is_season && !t.is_event) return false;
         if (this.onlyKappa && !t.is_kappa) return false;
 
         const isDone = this.isTaskCompleted(id);
@@ -434,6 +436,7 @@
       const total = { done: 0, all: 0, active: 0 };
 
       this.getModeTasks().forEach(t => {
+        if (this.onlySeason && !t.is_season && !t.is_event) return;
         if (this.onlyKappa && !t.is_kappa) return;
         const tr = t.trader;
         if (!counts.has(tr)) counts.set(tr, { done: 0, all: 0, active: 0 });
@@ -482,7 +485,7 @@
     updateFilterBadge() {
       const badge = document.getElementById('task-filter-badge');
       if (!badge) return;
-      const count = (this.onlyKappa ? 1 : 0) + (this.hideCompleted ? 1 : 0) + (!this.compactMode ? 1 : 0);
+      const count = (this.onlySeason ? 1 : 0) + (this.onlyKappa ? 1 : 0) + (this.hideCompleted ? 1 : 0) + (!this.compactMode ? 1 : 0);
       badge.textContent = String(count);
       badge.style.display = count > 0 ? 'inline-flex' : 'none';
     }
@@ -536,6 +539,18 @@
       }
 
       // Filter toggles (supports both checkbox inputs in popover and legacy buttons)
+      const seasonEl = document.getElementById('task-season-toggle');
+      if (seasonEl) {
+        const onSeason = () => {
+          this.onlySeason = seasonEl.type === 'checkbox' ? seasonEl.checked : !this.onlySeason;
+          seasonEl.classList.toggle('is-active', this.onlySeason);
+          this.updateFilterBadge();
+          this.updateTraderTabCounts();
+          this.render({ fit: true });
+        };
+        seasonEl.addEventListener(seasonEl.type === 'checkbox' ? 'change' : 'click', onSeason);
+      }
+
       const kappaEl = document.getElementById('task-kappa-toggle');
       if (kappaEl) {
         const onKappa = () => {
@@ -935,13 +950,14 @@
 
           sortedDepths.forEach(d => {
             const arr = layers.get(d);
-            // Barycenter sort by parent positions to minimize line crossings
+            // Barycenter sort by parent positions to minimize line crossings (season tasks surface first on depth 0)
             arr.sort((a, b) => {
               const pa = (this.parentsMap.get(String(a.id)) || []).filter(p => colIndex.has(p));
               const pb = (this.parentsMap.get(String(b.id)) || []).filter(p => colIndex.has(p));
               const ba = pa.length ? pa.reduce((s, p) => s + colIndex.get(p), 0) / pa.length : 999;
               const bb = pb.length ? pb.reduce((s, p) => s + colIndex.get(p), 0) / pb.length : 999;
               if (ba !== bb) return ba - bb;
+              if (d === 0 && !!a.is_season !== !!b.is_season) return a.is_season ? -1 : 1;
               const la = this.parseLevelNum(a.level);
               const lb = this.parseLevelNum(b.level);
               if (la !== lb) return la - lb;
@@ -977,6 +993,7 @@
             const pa = this.isTaskInProgress(a.id) ? 1 : 0;
             const pb = this.isTaskInProgress(b.id) ? 1 : 0;
             if (pa !== pb) return pb - pa;
+            if (!!a.is_season !== !!b.is_season) return a.is_season ? -1 : 1;
             if (!!a.is_event !== !!b.is_event) return a.is_event ? -1 : 1;
             const la = this.parseLevelNum(a.level);
             const lb = this.parseLevelNum(b.level);
@@ -1279,7 +1296,7 @@
               <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
               ${isProg ? `<span class="tt-pill tt-pill-progress">${fracLabel ? fracLabel : '进行中'}</span>` : ''}
               ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">Kappa</span>' : ''}
-              ${task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : ''}
+              ${task.is_season ? '<span class="tt-pill tt-pill-event">赛季</span>' : (task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : '')}
               ${objCount > 0 ? `<span class="tt-meta-count">${objCount} 目标</span>` : ''}
             </div>
             ${objectivesHtml}
@@ -1449,7 +1466,7 @@
           <span class="tt-pill tt-pill-lvl">${task.trader}</span>
           <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
           ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">Kappa</span>' : ''}
-          ${task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : ''}
+          ${task.is_season ? '<span class="tt-pill tt-pill-event">赛季</span>' : (task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : '')}
           <span class="tt-pill" style="background:${statusBg};color:${statusColor};">${statusLabel}</span>
         `;
       }
@@ -1627,7 +1644,7 @@
                     <span class="badge-tag badge-level">${t.level || 'Lv.1'}</span>
                     <span class="badge-tag badge-level">${t.trader}</span>
                     ${t.is_kappa ? '<span class="badge-tag badge-kappa">Kappa</span>' : ''}
-                    ${t.is_event ? '<span class="badge-tag badge-event">活动</span>' : ''}
+                    ${t.is_season ? '<span class="badge-tag badge-event">赛季</span>' : (t.is_event ? '<span class="badge-tag badge-event">活动</span>' : '')}
                   </div>
                 </div>
               </div>

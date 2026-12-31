@@ -79,10 +79,16 @@ def match_task_title(
         if not t_norm:
             continue
 
-        if q == t_norm:
+        # Also compare without leading [UNTAR 管控] prefix so partial OCR hits still match cleanly
+        t_short = re.sub(r"^untar管控", "", t_norm)
+        q_short = re.sub(r"^untar管控", "", q)
+
+        if q == t_norm or (len(q_short) >= 2 and q_short == t_short):
             score = 1.0
         else:
             score = difflib.SequenceMatcher(None, q, t_norm).ratio()
+            if t_short and q_short and len(q_short) >= 2:
+                score = max(score, difflib.SequenceMatcher(None, q_short, t_short).ratio())
             # Boost exact prefix/substring for truncated long titles
             if len(q) >= 4 and (q in t_norm or t_norm in q):
                 score = max(score, 0.86)

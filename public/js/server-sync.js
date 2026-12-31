@@ -7,6 +7,8 @@
 
   const TOKEN_KEY = 'tarkov_offline_server_sync_token';
   const AUTOSYNC_KEY = 'tarkov_offline_server_autosync';
+  const LAST_SYNC_TS_KEY = 'tarkov_offline_server_last_sync_ts';
+  const LOCAL_DIRTY_TS_KEY = 'tarkov_offline_local_dirty_ts';
 
   class ServerSync {
     constructor(options = {}) {
@@ -77,6 +79,7 @@
 
       window.addEventListener('tarkov:progress-changed', (e) => {
         if (e.detail && e.detail.source === 'server-pull') return;
+        localStorage.setItem(LOCAL_DIRTY_TS_KEY, String(Date.now()));
         if (!this.autoSync || !this.available) return;
         if (this.authRequired && !this.token) return;
 
@@ -158,9 +161,15 @@
           scannerBtn.style.display = 'none';
         }
 
-        // Auto-pull server save once when local browser has no task progress yet
-        if (data.hasSave && (!this.authRequired || !!this.token) && this.isLocalProgressEmpty()) {
-          await this.pull({ silent: true });
+        // Auto-pull when local browser is empty OR server save is newer than last synced/local edit
+        if (data.hasSave && (!this.authRequired || !!this.token)) {
+          const remoteMs = data.updatedAt ? Date.parse(data.updatedAt) : 0;
+          const lastSyncMs = Number(localStorage.getItem(LAST_SYNC_TS_KEY) || '0');
+          const localDirtyMs = Number(localStorage.getItem(LOCAL_DIRTY_TS_KEY) || '0');
+          const serverIsFresher = remoteMs > lastSyncMs + 1000 && remoteMs > localDirtyMs;
+          if (this.isLocalProgressEmpty() || serverIsFresher) {
+            await this.pull({ silent: true });
+          }
         }
       } catch (_) {
         this.available = false;
@@ -210,6 +219,9 @@
           throw new Error(json.error || `HTTP ${res.status}`);
         }
         this.renderMeta(json.meta);
+        const syncedMs = json.meta?.updatedAt ? Date.parse(json.meta.updatedAt) : Date.now();
+        localStorage.setItem(LAST_SYNC_TS_KEY, String(syncedMs));
+        localStorage.removeItem(LOCAL_DIRTY_TS_KEY);
         this.setStatus(`[已同步] 已保存至私人服务器 · ${new Date().toLocaleTimeString()}`, '#34d399');
       } catch (err) {
         this.setStatus(`上传失败: ${err.message}`, '#ef4444');
@@ -237,6 +249,9 @@
         }
         window.app.applyBackupData(json.data, { source: 'server-pull' });
         this.renderMeta(json.meta);
+        const syncedMs = json.meta?.updatedAt ? Date.parse(json.meta.updatedAt) : Date.now();
+        localStorage.setItem(LAST_SYNC_TS_KEY, String(syncedMs));
+        localStorage.removeItem(LOCAL_DIRTY_TS_KEY);
         const dt = json.meta?.updatedAt ? new Date(json.meta.updatedAt).toLocaleString() : '刚刚';
         this.setStatus(
           silent

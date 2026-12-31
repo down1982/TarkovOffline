@@ -41,6 +41,242 @@ CURRENCY_CODES = {
     "569668774bdc2da2298b4568": "EUR",
 }
 
+# Season 2: UNTAR Control (1.4.0 PvP Seasonal exclusive storyline — not yet in json.tarkov.dev/pvp-season/tasks)
+SEASON2_UNTAR_TASKS = [
+    {
+        "id": "untar-peace-begins-with-me",
+        "title": "[UNTAR 管控] 和平从我而始",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "在中心区、立交桥、塔科夫街区、海关、森林、海岸线或灯塔消灭 Scav ×5",
+            "（可选）从 Peacekeeper 处购买并装备 UNTAR 电台",
+            "不要攻击 UNTAR 官兵",
+        ],
+        "objective_types": ["shoot", "useItem", "taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Peace_Begins_with_Me",
+    },
+    {
+        "id": "untar-reshaping-the-market",
+        "title": "[UNTAR 管控] 重塑市场",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "全服合作任务：向 Peacekeeper 上交满容量远征燃料罐或金属燃料罐（共同解锁欧元跳蚤市场）",
+        ],
+        "objective_types": ["giveItem"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Reshaping_the_Market",
+    },
+    {
+        "id": "untar-lay-the-cable",
+        "title": "[UNTAR 管控] 铺设电缆",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "在海关新加油站上方 UNTAR 哨所小屋藏匿电子/能量元件",
+            "在海关 UN 检查站撤离点小屋藏匿电子/能量元件",
+            "在立交桥商场南侧 UNTAR 营地储物区藏匿电子/能量元件",
+            "在立交桥海关转移点附近乌拉尔卡车旁藏匿电子/能量元件",
+            "不要攻击 UNTAR 官兵（攻击会导致任务失败重置）",
+        ],
+        "objective_types": ["plantItem", "plantItem", "plantItem", "plantItem", "taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Lay_the_Cable",
+    },
+    {
+        "id": "untar-rerouting",
+        "title": "[UNTAR 管控] 路线重定向…",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "在森林 UNTAR 移动部队车辆附近找到并取得情报报告",
+            "将情报报告上交给 Peacekeeper",
+            "在森林消灭任意目标 ×10",
+            "不要攻击 UNTAR 官兵",
+        ],
+        "objective_types": ["findQuestItem", "giveQuestItem", "shoot", "taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Rerouting...",
+    },
+    {
+        "id": "untar-decapitate-the-hydra",
+        "title": "[UNTAR 管控] 斩首九头蛇",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "在任意地图消灭任意首领（Boss）×3（完成后解锁美商 LL1 购买 AFAK / Surv12）",
+        ],
+        "objective_types": ["shoot"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Decapitate_the_Hydra",
+    },
+    {
+        "id": "untar-in-and-out",
+        "title": "[UNTAR 管控] 快进快出",
+        "trader": "Skier",
+        "trader_id": "58330581ace78e27b8b10cee",
+        "level": "Lv.1",
+        "objectives": [
+            "在储备站指定地点藏匿钥匙并获取 UNTAR 移动部队情报",
+            "经储备站至森林转移撤离并上交情报",
+        ],
+        "objective_types": ["plantItem", "extract"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/In_and_Out",
+    },
+    {
+        "id": "untar-full-disclosure",
+        "title": "[UNTAR 管控] 全面披露",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "收集并上交在战局中找到的非 UN 制式武器与装备",
+        ],
+        "objective_types": ["giveItem"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Full_Disclosure",
+    },
+    {
+        "id": "untar-vanguard",
+        "title": "[UNTAR 管控] 先锋",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.1",
+        "objectives": [
+            "在指定地图消灭 Scav 目标，推进 UNTAR 管控行动",
+        ],
+        "objective_types": ["shoot"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Vanguard",
+    },
+    {
+        "id": "untar-radio-silence",
+        "title": "[UNTAR 管控] 无线电静默",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.20",
+        "objectives": [
+            "携带便携 GPS 导航仪，在塔科夫街区、海关与立交桥共 5 处点位安放信号干扰器（解锁 UNTAR 医疗箱与 FAMAS G2）",
+        ],
+        "objective_types": ["mark"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Radio_Silence",
+    },
+    {
+        "id": "untar-roll-call",
+        "title": "[UNTAR 管控] 点名",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.20",
+        "objectives": [
+            "推进 UNTAR 管控中期任务线（完成「无线电静默」后解锁）",
+        ],
+        "objective_types": ["taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Roll_Call",
+    },
+    {
+        "id": "untar-battlefield-grapevine-1",
+        "title": "[UNTAR 管控] 战地小道消息 - 1",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.20",
+        "objectives": [
+            "完成 UNTAR 管控中期情报任务（第 1 部分）",
+        ],
+        "objective_types": ["findQuestItem"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Battlefield_Grapevine_-_Part_1",
+    },
+    {
+        "id": "untar-battlefield-grapevine-2",
+        "title": "[UNTAR 管控] 战地小道消息 - 2",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.20",
+        "objectives": [
+            "完成 UNTAR 管控中期情报任务（第 2 部分）",
+        ],
+        "objective_types": ["findQuestItem"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Battlefield_Grapevine_-_Part_2",
+    },
+    {
+        "id": "untar-crisis-of-confidence",
+        "title": "[UNTAR 管控] 信心危机",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.25",
+        "objectives": [
+            "推进 UNTAR 管控中后期任务（完成后解锁 UNTAR 防弹插板箱）",
+        ],
+        "objective_types": ["taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Crisis_of_Confidence",
+    },
+    {
+        "id": "untar-counterattack",
+        "title": "[UNTAR 管控] 反击",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.25",
+        "objectives": [
+            "推进 UNTAR 管控后期作战任务",
+        ],
+        "objective_types": ["shoot"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Counterattack",
+    },
+    {
+        "id": "untar-winter-fishing",
+        "title": "[UNTAR 管控] 冬季捕鱼",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.25",
+        "objectives": [
+            "推进 UNTAR 管控后期任务（完成后解锁终局分支）",
+        ],
+        "objective_types": ["findQuestItem"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Winter_Fishing",
+    },
+    {
+        "id": "untar-field-tribunal",
+        "title": "[UNTAR 管控] 战地法庭",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.30",
+        "objectives": [
+            "UNTAR 管控终局分支任务之一（完成后解锁 UNTAR 弹匣箱）",
+        ],
+        "objective_types": ["taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Field_Tribunal",
+    },
+    {
+        "id": "untar-damage-control",
+        "title": "[UNTAR 管控] 损害管制",
+        "trader": "Peacekeeper",
+        "trader_id": "5935c25fb3acc3127c3d8cd9",
+        "level": "Lv.30",
+        "objectives": [
+            "UNTAR 管控终局分支任务之一（完成后解锁 UNTAR 弹匣箱）",
+        ],
+        "objective_types": ["taskStatus"],
+        "wiki_url": "https://escapefromtarkov.fandom.com/wiki/Damage_Control",
+    },
+]
+
+SEASON2_UNTAR_EDGES = [
+    ("untar-peace-begins-with-me", "untar-lay-the-cable"),
+    ("untar-lay-the-cable", "untar-rerouting"),
+    ("untar-rerouting", "untar-decapitate-the-hydra"),
+    ("untar-decapitate-the-hydra", "untar-in-and-out"),
+    ("untar-decapitate-the-hydra", "untar-full-disclosure"),
+    ("untar-full-disclosure", "untar-vanguard"),
+    ("untar-vanguard", "untar-radio-silence"),
+    ("untar-radio-silence", "untar-roll-call"),
+    ("untar-roll-call", "untar-battlefield-grapevine-1"),
+    ("untar-battlefield-grapevine-1", "untar-battlefield-grapevine-2"),
+    ("untar-battlefield-grapevine-2", "untar-crisis-of-confidence"),
+    ("untar-crisis-of-confidence", "untar-counterattack"),
+    ("untar-counterattack", "untar-winter-fishing"),
+    ("untar-winter-fishing", "untar-field-tribunal"),
+    ("untar-winter-fishing", "untar-damage-control"),
+]
+
 # Holiday seasonal event quest confirmed in EFT 1.4.0.1.49629 (not listed in static API pool)
 SEASONAL_EVENTS = [
     {
@@ -375,6 +611,7 @@ def sync_from_json_api(cache_dir=None):
             "objectives": objectives,
             "objective_types": objective_types,
             "is_kappa": bool(raw.get("kappaRequired", False)),
+            "is_season": (in_pvps and not in_pve and not in_pvp),
             "wiki_url": wiki_url,
         })
 
@@ -390,8 +627,40 @@ def sync_from_json_api(cache_dir=None):
                 })
                 edge_idx += 1
 
-    # Inject seasonal event tasks (e.g., 圣诞晚餐)
+    # Inject Season 2: UNTAR Control exclusive storyline tasks (PvPS only)
     existing_task_ids = {t["id"] for t in tasks_list}
+    existing_titles_norm = {re.sub(r"\s+", "", t["title"]).lower() for t in tasks_list}
+    for st in SEASON2_UNTAR_TASKS:
+        if st["id"] not in existing_task_ids and re.sub(r"\s+", "", st["title"]).lower() not in existing_titles_norm:
+            tasks_list.append({
+                "id": st["id"],
+                "title": st["title"],
+                "trader": st["trader"],
+                "trader_avatar": f"./uploads/trader/{st['trader_id']}.webp",
+                "level": st["level"],
+                "modes": ["pvps"],
+                "faction": "all",
+                "base_x": 0.0,
+                "base_y": 0.0,
+                "objectives": st["objectives"],
+                "objective_types": st["objective_types"],
+                "is_kappa": False,
+                "is_season": True,
+                "wiki_url": st["wiki_url"],
+            })
+            existing_task_ids.add(st["id"])
+
+    for from_id, to_id in SEASON2_UNTAR_EDGES:
+        edges_list.append({
+            "id": edge_idx,
+            "from_task_id": from_id,
+            "to_task_id": to_id,
+            "relation_type": "prerequisite",
+            "sort_order": 1,
+        })
+        edge_idx += 1
+
+    # Inject seasonal event tasks (e.g., 圣诞晚餐)
     for ev in SEASONAL_EVENTS:
         if ev["id"] not in existing_task_ids:
             tasks_list.append({
