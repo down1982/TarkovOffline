@@ -358,7 +358,6 @@
         btn.innerHTML = `
           ${avatar ? `<img src="${avatar}" alt="" onerror="this.style.display='none'">` : '<span class="trader-tab-all-ico" aria-hidden="true">ALL</span>'}
           <span class="trader-tab-name">${label}</span>
-          <span class="trader-tab-prog-dot" data-trader-prog="${value}" style="display:none;" title="有进行中任务"></span>
           <span class="trader-tab-count" data-trader-count="${value}">0/0</span>
         `;
         btn.addEventListener('click', () => {
@@ -400,13 +399,6 @@
         const key = el.dataset.traderCount;
         const c = key === 'all' ? total : (counts.get(key) || { done: 0, all: 0, active: 0 });
         el.textContent = `${c.done}/${c.all}`;
-      });
-
-      document.querySelectorAll('[data-trader-prog]').forEach(dot => {
-        const key = dot.dataset.traderProg;
-        const c = key === 'all' ? total : (counts.get(key) || { active: 0 });
-        dot.style.display = c.active > 0 ? 'inline-block' : 'none';
-        dot.title = c.active > 0 ? `${c.active} 个进行中` : '';
       });
 
       const activeTitleEl = document.getElementById('task-active-trader-title');
