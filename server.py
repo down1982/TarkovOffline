@@ -1,10 +1,12 @@
+import base64
 import hmac
 import json
 import os
 import sys
 import tempfile
 import threading
-import base64
+import time
+import uuid
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -16,22 +18,54 @@ SYNC_TOKEN = os.environ.get("TARKOV_SYNC_TOKEN", "").strip()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
-SYNC_FILE = os.environ.get("TARKOV_SYNC_FILE", os.path.join(BASE_DIR, "data", "progress_save.json"))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+SYNC_FILE = os.environ.get("TARKOV_SYNC_FILE", os.path.join(DATA_DIR, "progress_save.json"))
+WATCHER_CONFIG_FILE = os.environ.get("TARKOV_WATCHER_CONFIG", os.path.join(DATA_DIR, "watcher_config.json"))
 MAX_SYNC_BYTES = 2 * 1024 * 1024  # 2 MB safety cap
+MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MB safety cap for screenshots
+
+DEFAULT_WATCHER_CONFIG = {
+    "desktopBase": r"C:\Users\ASUS\Desktop",
+    "autoWatch": True,
+    "directories": [
+        {
+            "id": "steam-3932890",
+            "label": "Steam 截图",
+            "path": r"C:\Program Files (x86)\Steam\userdata\1121518281\760\remote\3932890\screenshots",
+            "enabled": True,
+            "fixed": True,
+        }
+    ],
+}
 
 # Lazy-loaded Scanner Engine (only imported when OCR is enabled)
 scanner_engine = None
+scanner_lock = threading.Lock()
 sync_lock = threading.Lock()
+watcher_lock = threading.Lock()
+
+# Runtime state for DELTA screenshot watcher agent
+watcher_runtime = {
+    "lastHeartbeat": 0.0,
+    "host": None,
+    "status": "offline",  # offline | idle | scanning
+    "progress": None,     # { current, total, file }
+    "dirStats": {},       # path -> { exists, count }
+    "pendingScan": None,  # { id, scope: 'all'|'new', fallbackMode: 'pve', requestedAt }
+    "recentScans": [],    # last 12 scan summaries
+}
 
 
 def get_scanner():
     global scanner_engine
     if DISABLE_OCR:
-        raise RuntimeError("当前服务器已关闭 OCR 识图功能（请在本机运行使用）")
-    if scanner_engine is None:
-        sys.path.append(BASE_DIR)
-        from scripts.scanner_engine import TarkovScannerEngine
-        scanner_engine = TarkovScannerEngine()
+        raise RuntimeError("当前服务器已关闭 OCR 识图功能")
+    with scanner_lock:
+        if scanner_engine is None:
+            if BASE_DIR not in sys.path:
+                sys.path.append(BASE_DIR)
+            from scripts.scanner_engine import TarkovScannerEngine
+            scanner_engine = TarkovScannerEngine()
     return scanner_engine
 
 
@@ -46,12 +80,35 @@ def check_sync_auth(headers) -> bool:
     return bool(provided) and hmac.compare_digest(provided, SYNC_TOKEN)
 
 
+def atomic_write_json(path: str, data: dict):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    raw_bytes = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw_bytes)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
 def get_sync_meta():
     if not os.path.exists(SYNC_FILE):
         return {"hasSave": False, "updatedAt": None, "bytes": 0}
     stat = os.stat(SYNC_FILE)
     updated_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
     return {"hasSave": True, "updatedAt": updated_at, "bytes": stat.st_size}
+
+
+def load_sync_data() -> dict:
+    if not os.path.exists(SYNC_FILE):
+        return {}
+    with open(SYNC_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def save_sync_payload(raw_bytes: bytes):
@@ -71,6 +128,179 @@ def save_sync_payload(raw_bytes: bytes):
     return get_sync_meta()
 
 
+def normalize_mode(mode: str) -> str:
+    m = str(mode or "").lower().strip()
+    if m in ("pvps", "pvp-season", "season", "seasonal"):
+        return "pvps"
+    if m in ("pvp", "regular"):
+        return "pvp"
+    return "pve"
+
+
+def load_watcher_config() -> dict:
+    with watcher_lock:
+        if os.path.exists(WATCHER_CONFIG_FILE):
+            try:
+                with open(WATCHER_CONFIG_FILE, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                if isinstance(cfg, dict) and isinstance(cfg.get("directories"), list):
+                    return cfg
+            except Exception:
+                pass
+        cfg = json.loads(json.dumps(DEFAULT_WATCHER_CONFIG))
+        atomic_write_json(WATCHER_CONFIG_FILE, cfg)
+        return cfg
+
+
+def save_watcher_config(cfg: dict) -> dict:
+    with watcher_lock:
+        atomic_write_json(WATCHER_CONFIG_FILE, cfg)
+        return cfg
+
+
+def build_watcher_status_payload() -> dict:
+    cfg = load_watcher_config()
+    now = time.time()
+    with watcher_lock:
+        online = (now - watcher_runtime["lastHeartbeat"]) < 15.0
+        state = watcher_runtime["status"] if online else "offline"
+        dir_stats = dict(watcher_runtime["dirStats"])
+        recent = list(watcher_runtime["recentScans"])
+        pending = watcher_runtime["pendingScan"]
+        progress = watcher_runtime["progress"] if online else None
+        host = watcher_runtime["host"]
+        last_seen = (
+            datetime.fromtimestamp(watcher_runtime["lastHeartbeat"], tz=timezone.utc).isoformat()
+            if watcher_runtime["lastHeartbeat"] > 0
+            else None
+        )
+
+    enriched_dirs = []
+    for d in cfg.get("directories", []):
+        st = dir_stats.get(d.get("path", ""), {})
+        enriched_dirs.append({
+            **d,
+            "exists": st.get("exists"),
+            "count": st.get("count"),
+        })
+
+    return {
+        "ok": True,
+        "online": online,
+        "host": host or "DELTA",
+        "status": state,
+        "lastSeen": last_seen,
+        "progress": progress,
+        "desktopBase": cfg.get("desktopBase", DEFAULT_WATCHER_CONFIG["desktopBase"]),
+        "autoWatch": bool(cfg.get("autoWatch", True)),
+        "directories": enriched_dirs,
+        "pendingScan": pending,
+        "recentScans": recent,
+    }
+
+
+def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") -> dict:
+    """
+    Merge parsed screenshot results (active/completed tasks, objective fractions, hideout levels)
+    into the server's progress_save.json without losing existing multi-mode progress.
+    """
+    target_mode = normalize_mode(parsed.get("mode") or fallback_mode or "pve")
+    changed = False
+
+    with sync_lock:
+        save = load_sync_data()
+        if not isinstance(save, dict):
+            save = {}
+
+        # Ensure v2.1 multi-mode structure while keeping top-level PvE compatibility
+        if "modes" not in save or not isinstance(save.get("modes"), dict):
+            legacy_mode = normalize_mode((save.get("tasks") or {}).get("mode") or "pve")
+            legacy_tasks = dict(save.get("tasks") or {})
+            legacy_tasks.setdefault("completed", {})
+            legacy_tasks.setdefault("active", {})
+            legacy_tasks.setdefault("objectives", {})
+            legacy_tasks.setdefault("objectiveProgress", {})
+            legacy_tasks["mode"] = legacy_mode
+            legacy_tasks.setdefault("faction", "all")
+
+            # Migrate legacy scanMeta into active/objectiveProgress
+            scan_meta = save.get("scanMeta") or {}
+            for tid in (scan_meta.get("activeTasks") or {}).keys():
+                legacy_tasks["active"][str(tid)] = True
+            for tid, prog in (scan_meta.get("objectiveProgress") or {}).items():
+                if isinstance(prog, list):
+                    legacy_tasks["objectiveProgress"][str(tid)] = prog
+
+            save = {
+                "version": "2.1",
+                "exportedAt": datetime.now(timezone.utc).isoformat(),
+                "activeMode": legacy_mode,
+                "modes": {
+                    "pve": {"tasks": {"completed": {}, "active": {}, "objectives": {}, "objectiveProgress": {}, "mode": "pve", "faction": "all"}, "hideout": {"stations": {}, "items": {}}, "stash": {}},
+                    "pvp": {"tasks": {"completed": {}, "active": {}, "objectives": {}, "objectiveProgress": {}, "mode": "pvp", "faction": "all"}, "hideout": {"stations": {}, "items": {}}, "stash": {}},
+                    "pvps": {"tasks": {"completed": {}, "active": {}, "objectives": {}, "objectiveProgress": {}, "mode": "pvps", "faction": "all"}, "hideout": {"stations": {}, "items": {}}, "stash": {}},
+                },
+            }
+            save["modes"][legacy_mode] = {
+                "tasks": legacy_tasks,
+                "hideout": save.get("hideout") or {"stations": {}, "items": {}},
+                "stash": save.get("stash") or {},
+            }
+
+        mode_bucket = save["modes"].setdefault(
+            target_mode,
+            {
+                "tasks": {"completed": {}, "active": {}, "objectives": {}, "objectiveProgress": {}, "mode": target_mode, "faction": "all"},
+                "hideout": {"stations": {}, "items": {}},
+                "stash": {},
+            },
+        )
+        t_prog = mode_bucket.setdefault("tasks", {})
+        t_prog.setdefault("completed", {})
+        t_prog.setdefault("active", {})
+        t_prog.setdefault("objectives", {})
+        t_prog.setdefault("objectiveProgress", {})
+        t_prog["mode"] = target_mode
+        t_prog.setdefault("faction", "all")
+
+        for t in parsed.get("active_tasks") or []:
+            tid = str(t["id"])
+            if not t_prog["active"].get(tid):
+                t_prog["active"][tid] = True
+                changed = True
+
+        for t in parsed.get("completed_tasks") or []:
+            tid = str(t["id"])
+            if not t_prog["completed"].get(tid):
+                t_prog["completed"][tid] = True
+                changed = True
+
+        for tid, progs in (parsed.get("objective_progress") or {}).items():
+            if progs and t_prog["objectiveProgress"].get(str(tid)) != progs:
+                t_prog["objectiveProgress"][str(tid)] = progs
+                changed = True
+
+        if parsed.get("hideout_levels"):
+            h_prog = mode_bucket.setdefault("hideout", {"stations": {}, "items": {}})
+            h_prog.setdefault("stations", {})
+            for sid, lv in parsed["hideout_levels"].items():
+                if int(h_prog["stations"].get(sid) or 0) < int(lv):
+                    h_prog["stations"][sid] = int(lv)
+                    changed = True
+
+        if changed:
+            save["version"] = "2.1"
+            save["exportedAt"] = datetime.now(timezone.utc).isoformat()
+            # Keep top-level PvE mirrors updated
+            pve_bucket = save["modes"].get("pve", {})
+            save["tasks"] = pve_bucket.get("tasks", {})
+            save["hideout"] = pve_bucket.get("hideout", {})
+            save["stash"] = pve_bucket.get("stash", {})
+            atomic_write_json(SYNC_FILE, save)
+
+    return {"mode": target_mode, "changed": changed, "meta": get_sync_meta()}
+
+
 class TarkovHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
@@ -82,6 +312,16 @@ class TarkovHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def read_json_body(self, max_bytes: int = MAX_SYNC_BYTES) -> dict:
+        content_length = int(self.headers.get("Content-Length", 0))
+        if content_length <= 0 or content_length > max_bytes:
+            raise ValueError(f"请求体体积超出限制 (最大 {max_bytes // 1024} KB)")
+        raw = self.rfile.read(content_length)
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("请求内容必须是有效 JSON 对象")
+        return parsed
 
     def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -130,6 +370,13 @@ class TarkovHandler(SimpleHTTPRequestHandler):
             })
             return
 
+        if clean_path == "/api/watcher/status":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            self.send_json(200, build_watcher_status_payload())
+            return
+
         if clean_path == "/api/sync":
             if not check_sync_auth(self.headers):
                 self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
@@ -139,8 +386,7 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 return
             try:
                 with sync_lock:
-                    with open(SYNC_FILE, "r", encoding="utf-8") as f:
-                        save_data = json.load(f)
+                    save_data = load_sync_data()
                 meta = get_sync_meta()
                 self.send_json(200, {"ok": True, "meta": meta, "data": save_data})
             except Exception as e:
@@ -157,15 +403,7 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
                 return
             try:
-                content_length = int(self.headers.get("Content-Length", 0))
-                if content_length <= 0 or content_length > MAX_SYNC_BYTES:
-                    self.send_json(400, {"ok": False, "error": f"存档体积超出限制 (最大 {MAX_SYNC_BYTES // 1024} KB)"})
-                    return
-                post_data = self.rfile.read(content_length)
-                parsed = json.loads(post_data.decode("utf-8"))
-                if not isinstance(parsed, dict):
-                    self.send_json(400, {"ok": False, "error": "存档内容必须是有效 JSON 对象"})
-                    return
+                parsed = self.read_json_body(MAX_SYNC_BYTES)
                 formatted = json.dumps(parsed, ensure_ascii=False, indent=2).encode("utf-8")
                 meta = save_sync_payload(formatted)
                 self.send_json(200, {"ok": True, "meta": meta})
@@ -173,7 +411,161 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": str(e)})
             return
 
-        # AI Scanner OCR & Content Matcher Endpoint
+        # Watcher configuration update (called by web UI)
+        if clean_path == "/api/watcher/config":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            try:
+                payload = self.read_json_body()
+                cfg = load_watcher_config()
+                if "autoWatch" in payload:
+                    cfg["autoWatch"] = bool(payload["autoWatch"])
+                if isinstance(payload.get("directories"), list):
+                    cleaned = []
+                    seen_paths = set()
+                    for item in payload["directories"]:
+                        if not isinstance(item, dict):
+                            continue
+                        p = str(item.get("path", "")).strip()
+                        if not p:
+                            continue
+                        key = p.lower().rstrip("\\/")
+                        if key in seen_paths:
+                            continue
+                        seen_paths.add(key)
+                        cleaned.append({
+                            "id": str(item.get("id") or f"dir-{uuid.uuid4().hex[:8]}"),
+                            "label": str(item.get("label") or os.path.basename(p.rstrip("\\/")) or "截图目录").strip(),
+                            "path": p,
+                            "enabled": bool(item.get("enabled", True)),
+                            "fixed": bool(item.get("fixed", False)),
+                        })
+                    cfg["directories"] = cleaned
+                save_watcher_config(cfg)
+                self.send_json(200, build_watcher_status_payload())
+            except Exception as e:
+                self.send_json(400, {"ok": False, "error": str(e)})
+            return
+
+        # Queue a manual directory scan on DELTA (called by web UI)
+        if clean_path == "/api/watcher/scan":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            try:
+                payload = self.read_json_body()
+                scope = "new" if payload.get("scope") == "new" else "all"
+                fallback_mode = normalize_mode(payload.get("mode") or "pve")
+                req_obj = {
+                    "id": uuid.uuid4().hex[:10],
+                    "scope": scope,
+                    "fallbackMode": fallback_mode,
+                    "requestedAt": datetime.now(timezone.utc).isoformat(),
+                }
+                with watcher_lock:
+                    watcher_runtime["pendingScan"] = req_obj
+                self.send_json(200, {"ok": True, "scanRequest": req_obj, "status": build_watcher_status_payload()})
+            except Exception as e:
+                self.send_json(400, {"ok": False, "error": str(e)})
+            return
+
+        # Heartbeat from DELTA local watcher agent
+        if clean_path == "/api/watcher/heartbeat":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            try:
+                payload = self.read_json_body()
+                cfg = load_watcher_config()
+                with watcher_lock:
+                    watcher_runtime["lastHeartbeat"] = time.time()
+                    watcher_runtime["host"] = str(payload.get("host") or "DELTA")
+                    watcher_runtime["status"] = str(payload.get("status") or "idle")
+                    watcher_runtime["progress"] = payload.get("progress")
+                    if isinstance(payload.get("dirStats"), dict):
+                        watcher_runtime["dirStats"] = payload["dirStats"]
+                    ack_id = payload.get("ackScanId")
+                    if ack_id and watcher_runtime["pendingScan"] and watcher_runtime["pendingScan"]["id"] == ack_id:
+                        watcher_runtime["pendingScan"] = None
+                    pending = watcher_runtime["pendingScan"]
+                self.send_json(200, {
+                    "ok": True,
+                    "config": cfg,
+                    "pendingScan": pending,
+                })
+            except Exception as e:
+                self.send_json(400, {"ok": False, "error": str(e)})
+            return
+
+        # Smart screenshot ingest from DELTA watcher agent (runs full task + item OCR & merges save)
+        if clean_path == "/api/watcher/ingest":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            if DISABLE_OCR:
+                self.send_json(503, {"ok": False, "error": "当前服务器未启用 OCR 识图功能"})
+                return
+            try:
+                from PIL import Image
+                if BASE_DIR not in sys.path:
+                    sys.path.append(BASE_DIR)
+                from scripts.scan_steam_screenshots import parse_screenshot
+
+                payload = self.read_json_body(MAX_IMAGE_BYTES)
+                filename = str(payload.get("filename") or "screenshot.png")
+                dir_label = str(payload.get("dirLabel") or "截图目录")
+                fallback_mode = normalize_mode(payload.get("fallbackMode") or "pve")
+                base64_image = str(payload.get("image") or "")
+                if "," in base64_image:
+                    base64_image = base64_image.split(",", 1)[1]
+
+                img = Image.open(BytesIO(base64.b64decode(base64_image))).convert("RGB")
+                scanner = get_scanner()
+
+                # Run smart trader-task/hideout/mode parser
+                parsed = parse_screenshot(filename, scanner.ocr, scanner.tasks, scanner.hideout_stations, img_input=img)
+
+                # For non-trader free screenshots (e.g. stash/item inspection), also run item/task matcher
+                matched_items = []
+                if parsed.get("screen_type") not in ("trader_tasks", "skills"):
+                    lines = scanner.recognize_image(img)
+                    generic = scanner.match_content(lines)
+                    matched_items = generic.get("matched_items", [])
+
+                merge_info = merge_parsed_screenshot_into_save(parsed, fallback_mode=fallback_mode)
+
+                summary = {
+                    "time": datetime.now(timezone.utc).isoformat(),
+                    "file": filename,
+                    "dirLabel": dir_label,
+                    "screenType": parsed.get("screen_type"),
+                    "mode": merge_info["mode"],
+                    "trader": parsed.get("trader"),
+                    "playerLevel": parsed.get("player_level"),
+                    "showCompletedChecked": parsed.get("show_completed_checked"),
+                    "activeCount": len(parsed.get("active_tasks") or []),
+                    "completedCount": len(parsed.get("completed_tasks") or []),
+                    "activeTitles": [t["title"] for t in (parsed.get("active_tasks") or [])[:8]],
+                    "completedTitles": [t["title"] for t in (parsed.get("completed_tasks") or [])[:8]],
+                    "objectiveProgress": parsed.get("objective_progress") or {},
+                    "matchedItems": [
+                        {"name": it["name"], "requires_fir": it.get("requires_fir", False), "total_need": it.get("total_need", 0)}
+                        for it in matched_items[:8]
+                    ],
+                    "saveUpdated": merge_info["changed"],
+                }
+
+                with watcher_lock:
+                    watcher_runtime["recentScans"].insert(0, summary)
+                    watcher_runtime["recentScans"] = watcher_runtime["recentScans"][:12]
+
+                self.send_json(200, {"ok": True, "summary": summary, "meta": merge_info["meta"]})
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        # Single-image AI Scanner OCR & Content Matcher Endpoint (Ctrl+V / drag-drop)
         if clean_path == "/api/scanner/recognize":
             if DISABLE_OCR:
                 self.send_json(503, {"code": 1, "error": "当前服务器未启用 OCR 识图功能"})
@@ -181,13 +573,11 @@ class TarkovHandler(SimpleHTTPRequestHandler):
             try:
                 from PIL import Image
 
-                content_length = int(self.headers.get("Content-Length", 0))
-                post_data = self.rfile.read(content_length)
-                payload = json.loads(post_data.decode("utf-8"))
+                payload = self.read_json_body(MAX_IMAGE_BYTES)
                 base64_image = payload.get("image", "")
 
                 if "," in base64_image:
-                    base64_image = base64_image.split(",")[1]
+                    base64_image = base64_image.split(",", 1)[1]
 
                 image_bytes = base64.b64decode(base64_image)
                 img = Image.open(BytesIO(image_bytes))

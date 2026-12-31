@@ -52,22 +52,20 @@
 
     <!-- Right Quick Actions -->
     <div class="header-actions">
-      <button type="button" id="header-scanner-btn" class="header-action-btn" title="识图智能取数 (Ctrl+V)">
+      <button type="button" id="header-scanner-btn" class="header-action-btn" title="识图取数与固定截图目录">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
           <circle cx="12" cy="13" r="4"/>
         </svg>
         <span>识图</span>
-        <kbd>Ctrl+V</kbd>
       </button>
 
-      <button type="button" id="header-spotlight-btn" class="header-action-btn" title="全局搜索 (Ctrl+K 或 /)">
+      <button type="button" id="header-spotlight-btn" class="header-action-btn" title="全局搜索">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/>
           <path d="m21 21-4.3-4.3"/>
         </svg>
         <span>搜索</span>
-        <kbd>Ctrl+K</kbd>
       </button>
     </div>
   </header>
@@ -168,6 +166,14 @@
             <div id="task-tree-viewport" class="task-tree-viewport">
               <canvas id="task-tree-canvas" class="task-tree-canvas"></canvas>
               <div id="task-tree-world" class="task-tree-world"></div>
+            </div>
+
+            <!-- Custom Bounded Scrollbars for Task Canvas -->
+            <div id="task-tree-vscroll" class="tree-scrollbar tree-scrollbar-v" aria-hidden="true">
+              <div id="task-tree-vthumb" class="tree-scrollbar-thumb"></div>
+            </div>
+            <div id="task-tree-hscroll" class="tree-scrollbar tree-scrollbar-h" aria-hidden="true">
+              <div id="task-tree-hthumb" class="tree-scrollbar-thumb"></div>
             </div>
 
             <!-- Floating Quiet Legend Pill (bottom-left) -->
@@ -419,23 +425,55 @@
       </div>
 
       <div class="scanner-modal-body">
+        <!-- Fixed DELTA Screenshot Directories Panel -->
+        <div class="watcher-panel" id="watcher-panel">
+          <div class="watcher-panel-head">
+            <div class="watcher-title-row">
+              <span class="watcher-title">固定截图目录（DELTA）</span>
+              <span id="watcher-status-pill" class="status-pill">检测中...</span>
+            </div>
+            <label class="watcher-auto-toggle" title="发现新截图时自动送至 Mac 识图并同步进度">
+              <input type="checkbox" id="watcher-autowatch-toggle" checked>
+              <span>自动监听新图</span>
+            </label>
+          </div>
+
+          <div id="watcher-dir-list" class="watcher-dir-list"></div>
+
+          <div class="watcher-add-row">
+            <input type="text" id="watcher-add-input" class="sync-input" placeholder="输入 DELTA 桌面文件夹名（如 自由截屏）或完整路径">
+            <button type="button" id="watcher-add-btn" class="btn-secondary">添加目录</button>
+          </div>
+          <div class="watcher-add-hint">仅输入文件夹名时，自动定位至 <code>C:\Users\ASUS\Desktop\</code></div>
+
+          <div class="watcher-actions">
+            <button type="button" id="watcher-scan-all-btn" class="btn-primary">扫描全部目录</button>
+            <button type="button" id="watcher-scan-new-btn" class="btn-secondary">仅扫新增</button>
+            <span id="watcher-progress-text" class="watcher-progress-text"></span>
+          </div>
+
+          <div id="watcher-recent-list" class="watcher-recent-list" style="display:none;"></div>
+        </div>
+
+        <div class="scanner-divider"><span>或单张即时识图</span></div>
+
         <div id="scanner-dropzone" class="scanner-dropzone">
           <div class="scanner-drop-title">
-            游戏内按 <kbd>Win + Shift + S</kbd> 截图后直接按 <kbd>Ctrl + V</kbd> 粘贴
+            拖拽截图到此，粘贴剪贴板图片，或直接选择文件
           </div>
-          <div class="scanner-drop-sub">支持拖拽图片文件，或手动选择本地截图</div>
-          <button type="button" id="scanner-browse-btn" class="btn-primary">选择截图文件</button>
+          <div class="scanner-drop-sub">支持任意任务界面、藏身处或物品截图</div>
+          <button type="button" id="scanner-browse-btn" class="btn-secondary">选择截图文件</button>
           <input type="file" id="scanner-file-input" accept="image/*" style="display:none;">
         </div>
 
-        <div id="scanner-loading" style="display:none;text-align:center;padding:28px 0;">
+        <div id="scanner-loading" style="display:none;text-align:center;padding:24px 0;">
           <div class="scanner-spinner"></div>
           <div style="margin-top:12px;color:var(--text-secondary);font-size:13px;">
             正在识别截图并匹配当前模式任务与物品...
           </div>
         </div>
 
-        <div id="scanner-results" style="display:none;margin-top:16px;"></div>
+        <div id="scanner-results" style="display:none;margin-top:14px;"></div>
       </div>
     </div>
   </div>

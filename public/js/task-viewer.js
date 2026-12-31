@@ -53,9 +53,11 @@
       this.scale = 0.85;
       this.tx = 60;
       this.ty = 40;
+      this.contentBounds = { minX: 0, minY: 0, maxX: 1200, maxY: 800 };
       this.isPanning = false;
       this.startX = 0;
       this.startY = 0;
+      this.scrollDrag = null; // { axis: 'v'|'h', startClient, startOffset, trackSpan, thumbSpan, rangeMin, rangeMax }
       this.rafId = null;
 
       this.canvas = null;
@@ -560,19 +562,85 @@
         });
 
         window.addEventListener('mousemove', (e) => {
+          if (this.scrollDrag) {
+            const d = this.scrollDrag;
+            const delta = (d.axis === 'v' ? e.clientY : e.clientX) - d.startClient;
+            const travel = Math.max(1, d.trackSpan - d.thumbSpan);
+            const ratio = delta / travel;
+            const range = d.rangeMax - d.rangeMin;
+            const nextVal = d.startOffset - ratio * range;
+            if (d.axis === 'v') {
+              this.ty = nextVal;
+            } else {
+              this.tx = nextVal;
+            }
+            this.clampPan();
+            this.scheduleRender();
+            return;
+          }
           if (!this.isPanning) return;
           this.tx = e.clientX - this.startX;
           this.ty = e.clientY - this.startY;
+          this.clampPan();
           this.scheduleRender();
         });
 
         window.addEventListener('mouseup', () => {
+          if (this.scrollDrag) {
+            this.scrollDrag = null;
+            document.body.style.userSelect = '';
+          }
           if (this.isPanning) {
             this.isPanning = false;
             viewport.classList.remove('is-panning');
             this.scheduleRender();
           }
         });
+
+        // Interactive Vertical & Horizontal Canvas Scrollbars
+        const bindScrollbar = (axis, trackId, thumbId) => {
+          const track = document.getElementById(trackId);
+          const thumb = document.getElementById(thumbId);
+          if (!track || !thumb) return;
+
+          thumb.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const bounds = this.getPanBounds();
+            const trackRect = track.getBoundingClientRect();
+            const thumbRect = thumb.getBoundingClientRect();
+            this.scrollDrag = {
+              axis,
+              startClient: axis === 'v' ? e.clientY : e.clientX,
+              startOffset: axis === 'v' ? this.ty : this.tx,
+              trackSpan: axis === 'v' ? trackRect.height : trackRect.width,
+              thumbSpan: axis === 'v' ? thumbRect.height : thumbRect.width,
+              rangeMin: axis === 'v' ? bounds.minTy : bounds.minTx,
+              rangeMax: axis === 'v' ? bounds.maxTy : bounds.maxTx
+            };
+            document.body.style.userSelect = 'none';
+          });
+
+          track.addEventListener('mousedown', (e) => {
+            if (e.target === thumb) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const bounds = this.getPanBounds();
+            const rect = track.getBoundingClientRect();
+            const clickPos = axis === 'v' ? (e.clientY - rect.top) : (e.clientX - rect.left);
+            const span = Math.max(1, axis === 'v' ? rect.height : rect.width);
+            const frac = Math.min(1, Math.max(0, clickPos / span));
+            if (axis === 'v') {
+              this.ty = bounds.maxTy - frac * (bounds.maxTy - bounds.minTy);
+            } else {
+              this.tx = bounds.maxTx - frac * (bounds.maxTx - bounds.minTx);
+            }
+            this.clampPan();
+            this.scheduleRender();
+          });
+        };
+        bindScrollbar('v', 'task-tree-vscroll', 'task-tree-vthumb');
+        bindScrollbar('h', 'task-tree-hscroll', 'task-tree-hthumb');
 
         viewport.addEventListener('wheel', (e) => {
           e.preventDefault();
@@ -583,7 +651,7 @@
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;
 
-            const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.16), 2.0);
+            const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.2), 1.8);
             this.tx = mouseX - (mouseX - this.tx) * (newScale / this.scale);
             this.ty = mouseY - (mouseY - this.ty) * (newScale / this.scale);
             this.scale = newScale;
@@ -595,6 +663,7 @@
             this.tx -= e.deltaX;
             this.ty -= e.deltaY;
           }
+          this.clampPan();
           this.scheduleRender();
         }, { passive: false });
       }
@@ -605,11 +674,112 @@
       const vh = this.viewH || 700;
       const cx = vw / 2;
       const cy = vh / 2;
-      const newScale = Math.min(Math.max(this.scale * factor, 0.16), 2.0);
+      const newScale = Math.min(Math.max(this.scale * factor, 0.2), 1.8);
       this.tx = cx - (cx - this.tx) * (newScale / this.scale);
       this.ty = cy - (cy - this.ty) * (newScale / this.scale);
       this.scale = newScale;
+      this.clampPan();
       this.scheduleRender();
+    }
+
+    updateContentBounds() {
+      if (this.layoutPos.size === 0) {
+        this.contentBounds = { minX: 0, minY: 0, maxX: 800, maxY: 600 };
+        return;
+      }
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      this.layoutPos.forEach(pos => {
+        minX = Math.min(minX, pos.x);
+        minY = Math.min(minY, pos.y);
+        maxX = Math.max(maxX, pos.x + pos.w);
+        maxY = Math.max(maxY, pos.y + pos.h);
+      });
+      this.contentBounds = {
+        minX: minX,
+        minY: minY - 44,
+        maxX: maxX,
+        maxY: maxY
+      };
+    }
+
+    getPanBounds() {
+      const vw = this.viewW || 1200;
+      const vh = this.viewH || 700;
+      const b = this.contentBounds;
+      const padX = 36;
+      const padTop = 32;
+      const padBottom = 84; // Clear room for floating legend/zoom pills
+
+      const scaledW = (b.maxX - b.minX) * this.scale;
+      const scaledH = (b.maxY - b.minY) * this.scale;
+
+      let minTx, maxTx;
+      if (scaledW + padX * 2 <= vw) {
+        const centered = (vw - scaledW) / 2 - b.minX * this.scale;
+        minTx = centered;
+        maxTx = centered;
+      } else {
+        maxTx = padX - b.minX * this.scale;
+        minTx = vw - padX - b.maxX * this.scale;
+      }
+
+      let minTy, maxTy;
+      if (scaledH + padTop + padBottom <= vh) {
+        const topAligned = padTop - b.minY * this.scale;
+        minTy = topAligned;
+        maxTy = topAligned;
+      } else {
+        maxTy = padTop - b.minY * this.scale;
+        minTy = vh - padBottom - b.maxY * this.scale;
+      }
+
+      return { minTx, maxTx, minTy, maxTy, scaledW, scaledH, vw, vh };
+    }
+
+    clampPan() {
+      const bounds = this.getPanBounds();
+      this.tx = Math.min(bounds.maxTx, Math.max(bounds.minTx, this.tx));
+      this.ty = Math.min(bounds.maxTy, Math.max(bounds.minTy, this.ty));
+    }
+
+    updateScrollbars() {
+      const bounds = this.getPanBounds();
+
+      const vTrack = document.getElementById('task-tree-vscroll');
+      const vThumb = document.getElementById('task-tree-vthumb');
+      if (vTrack && vThumb) {
+        const vRange = bounds.maxTy - bounds.minTy;
+        if (vRange > 2) {
+          vTrack.classList.add('is-visible');
+          const trackH = vTrack.clientHeight || Math.max(100, bounds.vh - 96);
+          const totalH = bounds.vh + vRange;
+          const thumbH = Math.max(36, Math.round((bounds.vh / totalH) * trackH));
+          const progress = (bounds.maxTy - this.ty) / vRange;
+          const top = Math.round(progress * (trackH - thumbH));
+          vThumb.style.height = `${thumbH}px`;
+          vThumb.style.transform = `translateY(${top}px)`;
+        } else {
+          vTrack.classList.remove('is-visible');
+        }
+      }
+
+      const hTrack = document.getElementById('task-tree-hscroll');
+      const hThumb = document.getElementById('task-tree-hthumb');
+      if (hTrack && hThumb) {
+        const hRange = bounds.maxTx - bounds.minTx;
+        if (hRange > 2) {
+          hTrack.classList.add('is-visible');
+          const trackW = hTrack.clientWidth || Math.max(100, bounds.vw - 40);
+          const totalW = bounds.vw + hRange;
+          const thumbW = Math.max(44, Math.round((bounds.vw / totalW) * trackW));
+          const progress = (bounds.maxTx - this.tx) / hRange;
+          const left = Math.round(progress * (trackW - thumbW));
+          hThumb.style.width = `${thumbW}px`;
+          hThumb.style.transform = `translateX(${left}px)`;
+        } else {
+          hTrack.classList.remove('is-visible');
+        }
+      }
     }
 
     computeDynamicLayout(tasksToLayout) {
@@ -813,10 +983,12 @@
           maxY: Math.max(y1, y2) + 40
         });
       });
+      this.updateContentBounds();
     }
 
     fitView() {
       this.resizeCanvas();
+      this.updateContentBounds();
       if (this.layoutPos.size === 0) {
         this.scale = 1;
         this.tx = 40;
@@ -825,20 +997,12 @@
         return;
       }
 
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      this.layoutPos.forEach(pos => {
-        minX = Math.min(minX, pos.x);
-        minY = Math.min(minY, pos.y);
-        maxX = Math.max(maxX, pos.x + pos.w);
-        maxY = Math.max(maxY, pos.y + pos.h);
-      });
-      minY -= 44;
-
+      const { minX, minY, maxX, maxY } = this.contentBounds;
       const contentW = Math.max(100, maxX - minX);
       const contentH = Math.max(100, maxY - minY);
       const vw = this.viewW || 1200;
       const vh = this.viewH || 700;
-      const pad = 42;
+      const pad = 36;
 
       const scaleX = (vw - pad * 2) / contentW;
       const scaleY = (vh - pad * 2) / contentH;
@@ -851,7 +1015,8 @@
 
       const usedW = contentW * this.scale;
       this.tx = usedW < vw ? (vw - usedW) / 2 - minX * this.scale : pad - minX * this.scale;
-      this.ty = pad - minY * this.scale;
+      this.ty = 32 - minY * this.scale;
+      this.clampPan();
       this.scheduleRender();
     }
 
@@ -869,6 +1034,7 @@
       if (world) {
         world.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
       }
+      this.updateScrollbars();
     }
 
     drawCanvasEdges() {
@@ -1313,12 +1479,13 @@
       }
     }
 
-    focusCoordinates(x, y, w = 220, h = 68) {
+    focusCoordinates(x, y, w = 236, h = 74) {
       const vw = this.viewW || 1200;
       const vh = this.viewH || 700;
       this.scale = Math.max(this.scale, 0.85);
       this.tx = vw / 2 - (x + w / 2) * this.scale;
       this.ty = vh / 2 - (y + h / 2) * this.scale;
+      this.clampPan();
       this.scheduleRender();
     }
 

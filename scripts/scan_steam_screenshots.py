@@ -150,8 +150,9 @@ def parse_screenshot(
     ocr: RapidOCR,
     tasks: List[Dict[str, Any]],
     stations: List[Dict[str, Any]],
+    img_input: Optional[Image.Image] = None,
 ) -> Dict[str, Any]:
-    img = Image.open(img_path).convert("RGB")
+    img = (img_input if img_input is not None else Image.open(img_path)).convert("RGB")
     img_np = np.array(img)
     h, w = img_np.shape[:2]
 
@@ -184,7 +185,7 @@ def parse_screenshot(
     }
 
     # 1. Extract version & mode (bottom-left)
-    ver_m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)+)\s*\|?\s*(PvE|PvP)", full_text, re.IGNORECASE)
+    ver_m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)+)\s*\|?\s*(PvPS|PvE|PvP)", full_text, re.IGNORECASE)
     if ver_m:
         info["version"] = ver_m.group(1)
         info["mode"] = ver_m.group(2).lower()
@@ -192,7 +193,7 @@ def parse_screenshot(
         for l in lines:
             x1, y1, _, _ = l["bounds"]
             if y1 > h * 0.88 and x1 < w * 0.25:
-                m2 = re.search(r"(PvE|PvP)", l["text"], re.IGNORECASE)
+                m2 = re.search(r"(PvPS|PvE|PvP)", l["text"], re.IGNORECASE)
                 if m2:
                     info["mode"] = m2.group(1).lower()
 
