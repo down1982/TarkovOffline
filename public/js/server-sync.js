@@ -171,6 +171,9 @@
     }
 
     isLocalProgressEmpty() {
+      if (window.TarkovStore && typeof window.TarkovStore.hasAnyProgress === 'function') {
+        return !window.TarkovStore.hasAnyProgress();
+      }
       try {
         const raw = localStorage.getItem('tarkov_offline_task_progress_v2');
         if (!raw) return true;
@@ -193,7 +196,7 @@
       if (!window.app?.exportBackupData) return;
       this.isBusy = true;
       this.updateButtons();
-      if (!silent) this.setStatus('正在上传本地战术进度至阿里云服务器...', '#f59e0b');
+      if (!silent) this.setStatus('正在上传本地进度至私人服务器...', '#94a3b8');
 
       try {
         const payload = window.app.exportBackupData();
@@ -207,7 +210,7 @@
           throw new Error(json.error || `HTTP ${res.status}`);
         }
         this.renderMeta(json.meta);
-        this.setStatus(`[☁️ 已同步] 已保存至私人服务器 - ${new Date().toLocaleTimeString()}`, '#10b981');
+        this.setStatus(`[已同步] 已保存至私人服务器 · ${new Date().toLocaleTimeString()}`, '#34d399');
       } catch (err) {
         this.setStatus(`上传失败: ${err.message}`, '#ef4444');
       } finally {
@@ -220,7 +223,7 @@
       if (!window.app?.applyBackupData) return;
       this.isBusy = true;
       this.updateButtons();
-      if (!silent) this.setStatus('正在从阿里云服务器拉取存档...', '#f59e0b');
+      if (!silent) this.setStatus('正在从私人服务器拉取存档...', '#94a3b8');
 
       try {
         const res = await fetch('./api/sync', {
@@ -237,9 +240,9 @@
         const dt = json.meta?.updatedAt ? new Date(json.meta.updatedAt).toLocaleString() : '刚刚';
         this.setStatus(
           silent
-            ? `[☁️ 自动同步] 已加载服务器存档（${dt}）`
-            : `[⬇️ 恢复成功] 已同步服务器存档（存档时间: ${dt}）`,
-          '#10b981'
+            ? `已自动加载服务器存档（${dt}）`
+            : `已同步服务器存档（存档时间：${dt}）`,
+          '#34d399'
         );
       } catch (err) {
         if (!silent) this.setStatus(`拉取失败: ${err.message}`, '#ef4444');

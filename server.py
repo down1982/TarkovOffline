@@ -205,9 +205,14 @@ class TarkovHandler(SimpleHTTPRequestHandler):
         self.send_json(404, {"ok": False, "error": "Not found"})
 
 
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
 def run_server():
     server_address = (BIND, PORT)
-    httpd = ThreadingHTTPServer(server_address, TarkovHandler)
+    httpd = ReusableThreadingHTTPServer(server_address, TarkovHandler)
     host_display = BIND or "localhost"
     print("\n========================================================")
     print("[*] 逃离塔科夫 离线战术助手服务器已启动")

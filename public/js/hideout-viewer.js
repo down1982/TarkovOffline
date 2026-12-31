@@ -32,6 +32,14 @@
 
     loadProgress() {
       try {
+        if (window.TarkovStore) {
+          this.progress = window.TarkovStore.loadHideout();
+          this.stations.forEach(s => {
+            const cur = this.progress.stations[s.id] || s.base_level || 0;
+            this.activeLevelTabs[s.id] = Math.min(cur + 1, s.max_level);
+          });
+          return;
+        }
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
@@ -45,7 +53,11 @@
 
     saveProgress() {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
+        if (window.TarkovStore) {
+          window.TarkovStore.saveHideout(this.progress);
+        } else {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
+        }
         this.updateStats();
         window.dispatchEvent(new CustomEvent('tarkov:progress-changed', { detail: { module: 'hideout' } }));
       } catch (e) {

@@ -1,12 +1,10 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'tarkov_offline_task_progress_v2';
-
-  const CARD_W_COMPACT = 220;
-  const CARD_H_COMPACT = 68;
-  const CARD_W_DETAIL = 260;
-  const CARD_H_DETAIL = 152;
+  const CARD_W_COMPACT = 236;
+  const CARD_H_COMPACT = 74;
+  const CARD_W_DETAIL = 268;
+  const CARD_H_DETAIL = 156;
 
   class TaskViewer {
     constructor() {
@@ -23,7 +21,7 @@
       this.subview = 'tree'; // 'tree' | 'list'
       this.filterTrader = 'Prapor'; // Default single-trader focus so tree stays clean & readable
       this.filterStatus = 'all';
-      this.filterMode = 'all'; // 'all' | 'pve' | 'pvp'
+      this.filterMode = window.TarkovStore ? window.TarkovStore.getActiveMode() : 'pve'; // 'pve' | 'pvp' | 'pvps'
       this.onlyKappa = false;
       this.hideCompleted = false;
       this.compactMode = true;
@@ -79,15 +77,10 @@
 
     loadProgress() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.completed) this.progress.completed = parsed.completed;
-          if (parsed.active) this.progress.active = parsed.active;
-          if (parsed.objectives) this.progress.objectives = parsed.objectives;
-          if (parsed.objectiveProgress) this.progress.objectiveProgress = parsed.objectiveProgress;
-          if (parsed.mode) this.progress.mode = parsed.mode;
-          if (parsed.faction) this.progress.faction = parsed.faction;
+        if (window.TarkovStore) {
+          this.filterMode = window.TarkovStore.getActiveMode();
+          this.progress = window.TarkovStore.loadTasks(this.filterMode);
+          return;
         }
       } catch (e) {
         console.warn('Failed to load task progress from storage:', e);
@@ -96,13 +89,32 @@
 
     saveProgress() {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
+        if (window.TarkovStore) {
+          window.TarkovStore.saveTasks(this.progress, this.filterMode);
+        }
         this.updateStats();
         this.updateTraderTabCounts();
-        window.dispatchEvent(new CustomEvent('tarkov:progress-changed', { detail: { module: 'tasks' } }));
+        window.dispatchEvent(new CustomEvent('tarkov:progress-changed', { detail: { module: 'tasks', mode: this.filterMode } }));
       } catch (e) {
         console.warn('Failed to save task progress:', e);
       }
+    }
+
+    setMode(mode, { fit = true } = {}) {
+      this.filterMode = window.TarkovStore ? window.TarkovStore.normalizeMode(mode) : mode;
+      this.loadProgress();
+      this.closeDrawer();
+      this.hoveredTaskId = null;
+      this.relatedSet.clear();
+      this.updateTraderTabCounts();
+      this.render({ fit });
+    }
+
+    getModeTasks() {
+      return this.tasks.filter(t => {
+        const modes = t.modes || ['pvp', 'pve'];
+        return modes.includes(this.filterMode);
+      });
     }
 
     async loadData() {
@@ -206,14 +218,9 @@
     }
 
     getFilteredTasks({ ignoreSearch = false } = {}) {
-      return this.tasks.filter(t => {
+      return this.getModeTasks().filter(t => {
         const id = String(t.id);
         if (this.filterTrader !== 'all' && t.trader !== this.filterTrader) return false;
-
-        if (this.filterMode !== 'all') {
-          const modes = t.modes || ['pvp', 'pve'];
-          if (!modes.includes(this.filterMode)) return false;
-        }
 
         if (this.onlyKappa && !t.is_kappa) return false;
 
@@ -349,8 +356,9 @@
         btn.className = 'trader-tab-btn' + (this.filterTrader === value ? ' is-active' : '');
         btn.dataset.traderTab = value;
         btn.innerHTML = `
-          ${avatar ? `<img src="${avatar}" alt="" onerror="this.style.display='none'">` : '<span class="trader-tab-all-ico">🌐</span>'}
+          ${avatar ? `<img src="${avatar}" alt="" onerror="this.style.display='none'">` : '<span class="trader-tab-all-ico" aria-hidden="true">ALL</span>'}
           <span class="trader-tab-name">${label}</span>
+          <span class="trader-tab-prog-dot" data-trader-prog="${value}" style="display:none;" title="有进行中任务"></span>
           <span class="trader-tab-count" data-trader-count="${value}">0/0</span>
         `;
         btn.addEventListener('click', () => {
@@ -370,27 +378,43 @@
 
     updateTraderTabCounts() {
       const counts = new Map();
-      const total = { done: 0, all: 0 };
+      const total = { done: 0, all: 0, active: 0 };
 
-      this.tasks.forEach(t => {
-        if (this.filterMode !== 'all' && !(t.modes || ['pvp', 'pve']).includes(this.filterMode)) return;
+      this.getModeTasks().forEach(t => {
         if (this.onlyKappa && !t.is_kappa) return;
         const tr = t.trader;
-        if (!counts.has(tr)) counts.set(tr, { done: 0, all: 0 });
+        if (!counts.has(tr)) counts.set(tr, { done: 0, all: 0, active: 0 });
         const c = counts.get(tr);
         c.all += 1;
         total.all += 1;
         if (this.isTaskCompleted(t.id)) {
           c.done += 1;
           total.done += 1;
+        } else if (this.isTaskInProgress(t.id)) {
+          c.active += 1;
+          total.active += 1;
         }
       });
 
       document.querySelectorAll('[data-trader-count]').forEach(el => {
         const key = el.dataset.traderCount;
-        const c = key === 'all' ? total : (counts.get(key) || { done: 0, all: 0 });
+        const c = key === 'all' ? total : (counts.get(key) || { done: 0, all: 0, active: 0 });
         el.textContent = `${c.done}/${c.all}`;
       });
+
+      document.querySelectorAll('[data-trader-prog]').forEach(dot => {
+        const key = dot.dataset.traderProg;
+        const c = key === 'all' ? total : (counts.get(key) || { active: 0 });
+        dot.style.display = c.active > 0 ? 'inline-block' : 'none';
+        dot.title = c.active > 0 ? `${c.active} 个进行中` : '';
+      });
+
+      const activeTitleEl = document.getElementById('task-active-trader-title');
+      if (activeTitleEl) {
+        const c = this.filterTrader === 'all' ? total : (counts.get(this.filterTrader) || { done: 0, all: 0, active: 0 });
+        const label = this.filterTrader === 'all' ? '全部商人' : this.filterTrader;
+        activeTitleEl.textContent = `${label} · ${c.all}`;
+      }
     }
 
     setTrader(traderShort, { fit = true } = {}) {
@@ -405,7 +429,16 @@
       this.closeDrawer();
       this.hoveredTaskId = null;
       this.relatedSet.clear();
+      this.updateTraderTabCounts();
       this.render({ fit });
+    }
+
+    updateFilterBadge() {
+      const badge = document.getElementById('task-filter-badge');
+      if (!badge) return;
+      const count = (this.onlyKappa ? 1 : 0) + (this.hideCompleted ? 1 : 0) + (!this.compactMode ? 1 : 0);
+      badge.textContent = String(count);
+      badge.style.display = count > 0 ? 'inline-flex' : 'none';
     }
 
     bindEvents() {
@@ -418,17 +451,6 @@
           document.querySelectorAll('[data-task-subview]').forEach(b => b.classList.remove('is-active'));
           btn.classList.add('is-active');
           this.subview = btn.dataset.taskSubview;
-          this.render({ fit: true });
-        });
-      });
-
-      // Mode pills
-      document.querySelectorAll('[data-task-mode]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('[data-task-mode]').forEach(b => b.classList.remove('is-active'));
-          btn.classList.add('is-active');
-          this.filterMode = btn.dataset.taskMode;
-          this.updateTraderTabCounts();
           this.render({ fit: true });
         });
       });
@@ -450,37 +472,58 @@
         });
       }
 
-      // Kappa chip
-      const kappaBtn = document.getElementById('task-kappa-toggle');
-      if (kappaBtn) {
-        kappaBtn.addEventListener('click', () => {
-          this.onlyKappa = !this.onlyKappa;
-          kappaBtn.classList.toggle('is-active', this.onlyKappa);
+      // Filter Popover toggle
+      const filterBtn = document.getElementById('task-filter-popover-btn');
+      const filterPop = document.getElementById('task-filter-popover');
+      if (filterBtn && filterPop) {
+        filterBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const open = filterPop.classList.toggle('is-open');
+          filterBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+        document.addEventListener('click', (e) => {
+          if (!filterPop.contains(e.target) && e.target !== filterBtn && filterPop.classList.contains('is-open')) {
+            filterPop.classList.remove('is-open');
+            filterBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      // Filter toggles (supports both checkbox inputs in popover and legacy buttons)
+      const kappaEl = document.getElementById('task-kappa-toggle');
+      if (kappaEl) {
+        const onKappa = () => {
+          this.onlyKappa = kappaEl.type === 'checkbox' ? kappaEl.checked : !this.onlyKappa;
+          kappaEl.classList.toggle('is-active', this.onlyKappa);
+          this.updateFilterBadge();
           this.updateTraderTabCounts();
           this.render({ fit: true });
-        });
+        };
+        kappaEl.addEventListener(kappaEl.type === 'checkbox' ? 'change' : 'click', onKappa);
       }
 
-      // Hide completed chip
-      const hideDoneBtn = document.getElementById('task-hide-completed-toggle');
-      if (hideDoneBtn) {
-        hideDoneBtn.addEventListener('click', () => {
-          this.hideCompleted = !this.hideCompleted;
-          hideDoneBtn.classList.toggle('is-active', this.hideCompleted);
+      const hideDoneEl = document.getElementById('task-hide-completed-toggle');
+      if (hideDoneEl) {
+        const onHideDone = () => {
+          this.hideCompleted = hideDoneEl.type === 'checkbox' ? hideDoneEl.checked : !this.hideCompleted;
+          hideDoneEl.classList.toggle('is-active', this.hideCompleted);
+          this.updateFilterBadge();
           this.render({ fit: true });
-        });
+        };
+        hideDoneEl.addEventListener(hideDoneEl.type === 'checkbox' ? 'change' : 'click', onHideDone);
       }
 
-      // Compact card chip
-      const compactBtn = document.getElementById('task-compact-toggle');
-      if (compactBtn) {
-        compactBtn.addEventListener('click', () => {
-          this.compactMode = !this.compactMode;
-          compactBtn.classList.toggle('is-active', this.compactMode);
+      const detailEl = document.getElementById('task-compact-toggle');
+      if (detailEl) {
+        const onDetail = () => {
+          this.compactMode = detailEl.type === 'checkbox' ? !detailEl.checked : !this.compactMode;
+          detailEl.classList.toggle('is-active', this.compactMode);
+          this.updateFilterBadge();
           if (this.subview === 'tree') {
             this.renderTree({ fit: true });
           }
-        });
+        };
+        detailEl.addEventListener(detailEl.type === 'checkbox' ? 'change' : 'click', onDetail);
       }
 
       // Search box
@@ -658,7 +701,7 @@
           if (this.filterTrader !== 'all') {
             this.layerLabels.push({
               type: 'section',
-              text: `🔗 任务依赖链 (${chainTasks.length})`,
+              text: `任务依赖链 · ${chainTasks.length}`,
               x: cursorX,
               y: yCursor - 34
             });
@@ -728,7 +771,7 @@
           if (this.filterTrader !== 'all') {
             this.layerLabels.push({
               type: 'section',
-              text: `📌 独立任务 (${soloTasks.length})`,
+              text: `独立任务 · ${soloTasks.length}`,
               x: cursorX,
               y: yCursor - 2
             });
@@ -914,10 +957,10 @@
         }
       }
 
-      drawEdgeList(mutedEdges, hasFocus ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.24)', 1.5, hasFocus ? 0 : 4.5);
-      drawEdgeList(activeEdges, 'rgba(245, 158, 11, 0.65)', 2.2, 5.5);
-      drawEdgeList(doneEdges, 'rgba(16, 185, 129, 0.55)', 2.0, 5.0);
-      drawEdgeList(focusEdges, '#f59e0b', 3.0, 6.5);
+      drawEdgeList(mutedEdges, hasFocus ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.22)', 1.4, hasFocus ? 0 : 4.5);
+      drawEdgeList(activeEdges, 'rgba(203, 178, 124, 0.62)', 2.0, 5.2);
+      drawEdgeList(doneEdges, 'rgba(52, 211, 153, 0.52)', 1.9, 5.0);
+      drawEdgeList(focusEdges, '#93c5fd', 2.6, 6.2);
 
       ctx.restore();
     }
@@ -1165,13 +1208,13 @@
 
       const badgesEl = document.getElementById('drawer-task-badges');
       if (badgesEl) {
-        const statusColor = isDone ? '#10b981' : isProg ? '#38bdf8' : isAvail ? '#f59e0b' : '#8b949e';
-        const statusBg = isDone ? 'rgba(16,185,129,0.16)' : isProg ? 'rgba(56,189,248,0.16)' : isAvail ? 'rgba(245,158,11,0.16)' : '#21262d';
+        const statusColor = isDone ? '#34d399' : isProg ? '#38bdf8' : isAvail ? '#cbb27c' : '#94a3b8';
+        const statusBg = isDone ? 'rgba(52,211,153,0.14)' : isProg ? 'rgba(56,189,248,0.14)' : isAvail ? 'rgba(203,178,124,0.14)' : 'rgba(148,163,184,0.12)';
         const statusLabel = isDone ? '已完成' : isProg ? (fracLabel ? `进行中 ${fracLabel}` : '进行中') : isAvail ? '可接取' : '前置锁定';
         badgesEl.innerHTML = `
           <span class="tt-pill tt-pill-lvl">${task.trader}</span>
           <span class="tt-pill tt-pill-lvl">${task.level || 'Lv.1'}</span>
-          ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">🏆 Kappa</span>' : ''}
+          ${task.is_kappa ? '<span class="tt-pill tt-pill-kappa">Kappa</span>' : ''}
           ${task.is_event ? '<span class="tt-pill tt-pill-event">活动</span>' : ''}
           <span class="tt-pill" style="background:${statusBg};color:${statusColor};">${statusLabel}</span>
         `;
@@ -1193,7 +1236,7 @@
           : '<div class="drawer-empty">暂无细分目标</div>';
 
         const scanProgressNote = (isProg && fracLabel)
-          ? `<div class="drawer-scan-note">📸 截图识别当前进度：<strong>${fracLabel}</strong></div>`
+          ? `<div class="drawer-scan-note">截图识别当前进度：<strong>${fracLabel}</strong></div>`
           : '';
 
         const parents = (this.parentsMap.get(id) || []).map(pid => this.tasksMap.get(pid)).filter(Boolean);
@@ -1241,8 +1284,8 @@
 
       const toggleBtn = document.getElementById('drawer-toggle-btn');
       if (toggleBtn) {
-        toggleBtn.textContent = isDone ? '✓ 已完成（点击撤销）' : '✔ 标记为已完成';
-        toggleBtn.classList.toggle('btn-neutral', isDone);
+        toggleBtn.textContent = isDone ? '已完成（点击撤销）' : '标记为已完成';
+        toggleBtn.classList.toggle('is-done-action', isDone);
         toggleBtn.onclick = () => this.toggleTaskCompleted(id);
       }
     }
@@ -1330,8 +1373,8 @@
           `;
         }).join('');
 
-        const badgeBg = isDone ? 'rgba(16,185,129,0.2)' : isProg ? 'rgba(56,189,248,0.18)' : isAvail ? 'rgba(217,119,6,0.2)' : '#272a2e';
-        const badgeColor = isDone ? '#10b981' : isProg ? '#38bdf8' : isAvail ? '#f59e0b' : '#8b929c';
+        const badgeBg = isDone ? 'rgba(52,211,153,0.14)' : isProg ? 'rgba(56,189,248,0.14)' : isAvail ? 'rgba(203,178,124,0.14)' : 'rgba(148,163,184,0.12)';
+        const badgeColor = isDone ? '#34d399' : isProg ? '#38bdf8' : isAvail ? '#cbb27c' : '#94a3b8';
         const badgeText = isDone ? '已完成' : isProg ? (fracLabel ? `进行中 ${fracLabel}` : '进行中') : isAvail ? '可接取' : '前置锁定';
 
         return `
@@ -1343,9 +1386,9 @@
                   <h3>${t.title}</h3>
                   <div class="task-card-badges">
                     <span class="badge-tag badge-level">${t.level || 'Lv.1'}</span>
-                    <span class="badge-tag" style="background:#1f2327;color:var(--text-muted);">${t.trader}</span>
-                    ${t.is_kappa ? '<span class="badge-tag badge-kappa">🏆 Kappa</span>' : ''}
-                    ${t.is_event ? '<span class="badge-tag" style="background:rgba(168,85,247,0.2);color:#c084fc;">活动</span>' : ''}
+                    <span class="badge-tag badge-level">${t.trader}</span>
+                    ${t.is_kappa ? '<span class="badge-tag badge-kappa">Kappa</span>' : ''}
+                    ${t.is_event ? '<span class="badge-tag badge-event">活动</span>' : ''}
                   </div>
                 </div>
               </div>
@@ -1377,13 +1420,20 @@
     }
 
     updateStats() {
-      const completedCount = Object.keys(this.progress.completed).filter(k => this.progress.completed[k]).length;
-      const activeCount = Object.keys(this.progress.active || {}).filter(k => this.progress.active[k] && !this.progress.completed[k]).length;
-      const totalCount = this.tasks.length || 551;
+      const modeTasks = this.getModeTasks();
+      const modeIds = new Set(modeTasks.map(t => String(t.id)));
+      const completedCount = Object.keys(this.progress.completed).filter(k => this.progress.completed[k] && modeIds.has(k)).length;
+      const activeCount = Object.keys(this.progress.active || {}).filter(k => this.progress.active[k] && !this.progress.completed[k] && modeIds.has(k)).length;
+      const totalCount = modeTasks.length || 524;
       const percent = totalCount > 0 ? ((completedCount / totalCount) * 100).toFixed(1) : '0.0';
+      const modeName = window.TarkovStore?.MODE_META?.[this.filterMode]?.label || this.filterMode.toUpperCase();
 
       const label = document.getElementById('task-progress-label');
       const fill = document.getElementById('task-progress-fill');
+      const modeBadge = document.getElementById('rail-mode-label');
+      if (modeBadge) {
+        modeBadge.textContent = `${modeName} · ${totalCount} 任务`;
+      }
       if (label) {
         label.textContent = `已完成 ${completedCount} / ${totalCount} (${percent}%)` + (activeCount > 0 ? ` · 进行中 ${activeCount}` : '');
       }

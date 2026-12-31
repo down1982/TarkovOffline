@@ -239,13 +239,15 @@ def sync_from_json_api(cache_dir=None):
                 return json.load(f)
         return fetch_json(f"{JSON_API_BASE}{remote_path}")
 
-    print("[*] Loading tarkov.dev JSON datasets (PvE + PvP + zh)...")
+    print("[*] Loading tarkov.dev JSON datasets (PvE + PvP + PvPS + zh)...")
     traders_raw = load_ep("traders.json", "/pve/traders")["data"]
     traders_zh = load_ep("traders_zh_dict.json", "/pve/traders_zh")["data"]
     tasks_pve_raw = load_ep("tasks.json", "/pve/tasks")["data"]["tasks"]
     tasks_pve_zh = load_ep("tasks_zh_dict.json", "/pve/tasks_zh")["data"]
     tasks_pvp_raw = load_ep("tasks_pvp.json", "/regular/tasks")["data"]["tasks"]
     tasks_pvp_zh = load_ep("tasks_pvp_zh.json", "/regular/tasks_zh")["data"]
+    tasks_pvps_raw = load_ep("tasks_pvps.json", "/pvp-season/tasks")["data"]["tasks"]
+    tasks_pvps_zh = load_ep("tasks_pvps_zh.json", "/pvp-season/tasks_zh")["data"]
     hideout_raw = load_ep("hideout.json", "/pve/hideout")["data"]
     hideout_zh = load_ep("hideout_zh_dict.json", "/pve/hideout_zh")["data"]
     items_raw = load_ep("items.json", "/pve/items")["data"]["items"]
@@ -292,10 +294,11 @@ def sync_from_json_api(cache_dir=None):
                 "y": 135.0,
             })
 
-    # 2. Merge PvE + PvP tasks
+    # 2. Merge PvE + PvP + PvPS (pvp-season) tasks
     pve_ids = set(tasks_pve_raw.keys())
     pvp_ids = set(tasks_pvp_raw.keys())
-    all_ids = list(pve_ids | pvp_ids)
+    pvps_ids = set(tasks_pvps_raw.keys())
+    all_ids = list(pve_ids | pvp_ids | pvps_ids)
 
     tasks_list = []
     edges_list = []
@@ -315,8 +318,16 @@ def sync_from_json_api(cache_dir=None):
     for tid in all_ids:
         in_pve = tid in tasks_pve_raw
         in_pvp = tid in tasks_pvp_raw
-        raw = tasks_pve_raw[tid] if in_pve else tasks_pvp_raw[tid]
-        zh = tasks_pve_zh if in_pve else tasks_pvp_zh
+        in_pvps = tid in tasks_pvps_raw
+        if in_pve:
+            raw = tasks_pve_raw[tid]
+            zh = tasks_pve_zh
+        elif in_pvp:
+            raw = tasks_pvp_raw[tid]
+            zh = tasks_pvp_zh
+        else:
+            raw = tasks_pvps_raw[tid]
+            zh = tasks_pvps_zh
 
         trader_id = raw.get("trader", "")
         trader_short = trader_id_to_short.get(trader_id) or traders_zh.get(f"{trader_id} Nickname", trader_id)
@@ -330,10 +341,12 @@ def sync_from_json_api(cache_dir=None):
             min_lvl = 1
 
         modes = []
-        if in_pvp:
-            modes.append("pvp")
         if in_pve:
             modes.append("pve")
+        if in_pvp:
+            modes.append("pvp")
+        if in_pvps:
+            modes.append("pvps")
 
         faction = (raw.get("factionName") or "Any").lower()
         if faction in ("any", "all", ""):
@@ -517,6 +530,8 @@ def sync_from_json_api(cache_dir=None):
             raw = tasks_pve_raw[tid]
         elif tid in tasks_pvp_raw:
             raw = tasks_pvp_raw[tid]
+        elif tid in tasks_pvps_raw:
+            raw = tasks_pvps_raw[tid]
         else:
             continue
 

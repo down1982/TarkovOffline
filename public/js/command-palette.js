@@ -154,19 +154,22 @@
       if (!query) {
         // Show default popular quick links
         this.results = [
-          { type: 'view', title: '🌳 任务管理', sub: '602 项任务拓扑关系图与全列表管理', action: () => window.app.switchTab('view-tasks') },
-          { type: 'view', title: '🏠 藏身处管理', sub: '26 处设施升级与 116 种材料清单汇总', action: () => window.app.switchTab('view-hideout') },
-          { type: 'view', title: '📦 留物速查器', sub: '282 项战局带出 (FIR) 与动态库存统计', action: () => window.app.switchTab('view-collection') },
-          { type: 'view', title: '💾 进度与备份', sub: '本地离线永久保存 · 进度导入与导出', action: () => window.app.switchTab('view-sync') }
+          { type: 'view', title: '任务进度', sub: '查看当前模式任务拓扑图与列表', action: () => window.app.switchTab('view-tasks') },
+          { type: 'view', title: '藏身处', sub: '27 处设施升级进度与材料汇总', action: () => window.app.switchTab('view-hideout') },
+          { type: 'view', title: '留物速查', sub: '302 项战局带出 (FIR) 与动态库存统计', action: () => window.app.switchTab('view-collection') },
+          { type: 'view', title: '进度与同步', sub: 'PvE / PvP / PvPS 备份与服务器同步', action: () => window.app.switchTab('view-sync') }
         ];
         this.renderResults();
         return;
       }
 
-      // 1. Search Tasks (max 5)
+      // 1. Search Tasks in current mode (max 6)
+      const activeMode = window.TarkovStore ? window.TarkovStore.getActiveMode() : 'pve';
       let taskMatches = 0;
       for (const t of this.tasks) {
-        if (taskMatches >= 5) break;
+        if (taskMatches >= 6) break;
+        const modes = t.modes || ['pve', 'pvp'];
+        if (!modes.includes(activeMode)) continue;
         if (t.title && t.title.toLowerCase().includes(query)) {
           this.results.push({
             type: 'task',

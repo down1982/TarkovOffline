@@ -212,13 +212,7 @@
 
     updateHighlight() {
       this.optionEls.forEach((el, i) => {
-        if (i === this.highlightedIndex) {
-          el.style.background = 'rgba(245, 158, 11, 0.18)';
-          el.style.color = '#f59e0b';
-        } else {
-          el.style.background = '';
-          el.style.color = '';
-        }
+        el.classList.toggle('is-highlighted', i === this.highlightedIndex);
       });
     }
   }

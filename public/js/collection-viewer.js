@@ -35,6 +35,14 @@
     }
 
     loadStorage() {
+      if (window.TarkovStore) {
+        const t = window.TarkovStore.loadTasks();
+        const h = window.TarkovStore.loadHideout();
+        this.taskProgress = { completed: t.completed || {} };
+        this.hideoutProgress = { stations: h.stations || {} };
+        this.stashCounts = window.TarkovStore.loadStash();
+        return;
+      }
       try {
         const rawTask = localStorage.getItem(TASK_STORAGE_KEY);
         if (rawTask) {
@@ -65,9 +73,17 @@
       }
     }
 
+    loadStash() {
+      this.loadStorage();
+    }
+
     saveStash() {
       try {
-        localStorage.setItem(STASH_STORAGE_KEY, JSON.stringify(this.stashCounts));
+        if (window.TarkovStore) {
+          window.TarkovStore.saveStash(this.stashCounts);
+        } else {
+          localStorage.setItem(STASH_STORAGE_KEY, JSON.stringify(this.stashCounts));
+        }
         this.updateStats();
         window.dispatchEvent(new CustomEvent('tarkov:progress-changed', { detail: { module: 'stash' } }));
       } catch (e) {

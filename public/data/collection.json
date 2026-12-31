@@ -430,7 +430,7 @@
       "sources": [
         {
           "type": "task",
-          "taskId": "5e4d4ac186f774264f758336",
+          "taskId": "5e4d515e86f77438b2195244",
           "moduleId": "",
           "title": "纺织业 - 2",
           "sub": "Ragman",
@@ -440,7 +440,7 @@
         },
         {
           "type": "task",
-          "taskId": "5e4d515e86f77438b2195244",
+          "taskId": "5e4d4ac186f774264f758336",
           "moduleId": "",
           "title": "纺织业 - 2",
           "sub": "Ragman",
@@ -598,7 +598,7 @@
       "sources": [
         {
           "type": "task",
-          "taskId": "5e4d4ac186f774264f758336",
+          "taskId": "5e4d515e86f77438b2195244",
           "moduleId": "",
           "title": "纺织业 - 2",
           "sub": "Ragman",
@@ -608,7 +608,7 @@
         },
         {
           "type": "task",
-          "taskId": "5e4d515e86f77438b2195244",
+          "taskId": "5e4d4ac186f774264f758336",
           "moduleId": "",
           "title": "纺织业 - 2",
           "sub": "Ragman",
@@ -644,8 +644,8 @@
       "icon": "./uploads/base/5d403f9186f7743cac3f229b-base-image.webp",
       "requires_fir": true,
       "filters": "task",
-      "total_need": 32,
-      "task_fir_need": 12,
+      "total_need": 33,
+      "task_fir_need": 13,
       "task_normal_need": 20,
       "hideout_need": 0,
       "collector_need": 0,
@@ -656,6 +656,16 @@
           "moduleId": "",
           "title": "亡羊补牢 - 酒保",
           "sub": "Fence",
+          "needed": 1,
+          "fir": true,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "6b23950e626dbe7e720e00a7",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
           "needed": 1,
           "fir": true,
           "collector": false
@@ -808,7 +818,7 @@
       "sources": [
         {
           "type": "task",
-          "taskId": "5e4d4ac186f774264f758336",
+          "taskId": "5e4d515e86f77438b2195244",
           "moduleId": "",
           "title": "纺织业 - 2",
           "sub": "Ragman",
@@ -818,7 +828,7 @@
         },
         {
           "type": "task",
-          "taskId": "5e4d515e86f77438b2195244",
+          "taskId": "5e4d4ac186f774264f758336",
           "moduleId": "",
           "title": "纺织业 - 2",
           "sub": "Ragman",
@@ -844,8 +854,8 @@
       "icon": "./uploads/base/5d40407c86f774318526545a-base-image.webp",
       "requires_fir": true,
       "filters": "task",
-      "total_need": 27,
-      "task_fir_need": 11,
+      "total_need": 28,
+      "task_fir_need": 12,
       "task_normal_need": 16,
       "hideout_need": 0,
       "collector_need": 0,
@@ -858,6 +868,16 @@
           "sub": "BTR司机",
           "needed": 4,
           "fir": false,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "6b23950e626dbe7e720e00a7",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 1,
+          "fir": true,
           "collector": false
         },
         {
@@ -1893,6 +1913,60 @@
       ]
     },
     {
+      "id": "635a758bfefc88a93f021b8a",
+      "name": "咸狗牛肉肠",
+      "icon": "./uploads/base/635a758bfefc88a93f021b8a-base-image.webp",
+      "requires_fir": true,
+      "filters": "task",
+      "total_need": 13,
+      "task_fir_need": 11,
+      "task_normal_need": 2,
+      "hideout_need": 0,
+      "collector_need": 0,
+      "sources": [
+        {
+          "type": "task",
+          "taskId": "69c277f3ea6da9c23e07f8d2",
+          "moduleId": "",
+          "title": "苦涩的胜利",
+          "sub": "BTR司机",
+          "needed": 2,
+          "fir": false,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "63a88045abf76d719f42d715",
+          "moduleId": "",
+          "title": "美味香肠",
+          "sub": "Jaeger",
+          "needed": 1,
+          "fir": true,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "6b23950e626dbe7e720e00a7",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 5,
+          "fir": true,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "event-christmas-dinner",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 5,
+          "fir": true,
+          "collector": false
+        }
+      ]
+    },
+    {
       "id": "5c94bbff86f7747ee735c08f",
       "name": "TerraGroup实验室访问钥匙卡",
       "icon": "./uploads/base/5c94bbff86f7747ee735c08f-base-image.webp",
@@ -2227,6 +2301,40 @@
       ]
     },
     {
+      "id": "5bc9b156d4351e00367fbce9",
+      "name": "DevilDog蛋黄酱",
+      "icon": "./uploads/base/5bc9b156d4351e00367fbce9-base-image.webp",
+      "requires_fir": true,
+      "filters": "task",
+      "total_need": 10,
+      "task_fir_need": 10,
+      "task_normal_need": 0,
+      "hideout_need": 0,
+      "collector_need": 0,
+      "sources": [
+        {
+          "type": "task",
+          "taskId": "6b23950e626dbe7e720e00a7",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 5,
+          "fir": true,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "event-christmas-dinner",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 5,
+          "fir": true,
+          "collector": false
+        }
+      ]
+    },
+    {
       "id": "69bb43df99f3fda8f1072483",
       "name": "Nooby Shield 碘化钾片",
       "icon": "./uploads/base/69bb43df99f3fda8f1072483-base-image.webp",
@@ -2269,6 +2377,40 @@
           "title": "本事不是喝出来的",
           "sub": "Ragman",
           "needed": 10,
+          "fir": true,
+          "collector": false
+        }
+      ]
+    },
+    {
+      "id": "57347d692459774491567cf1",
+      "name": "豌豆罐头",
+      "icon": "./uploads/base/57347d692459774491567cf1-base-image.webp",
+      "requires_fir": true,
+      "filters": "task",
+      "total_need": 10,
+      "task_fir_need": 10,
+      "task_normal_need": 0,
+      "hideout_need": 0,
+      "collector_need": 0,
+      "sources": [
+        {
+          "type": "task",
+          "taskId": "6b23950e626dbe7e720e00a7",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 5,
+          "fir": true,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "event-christmas-dinner",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 5,
           "fir": true,
           "collector": false
         }
@@ -2479,50 +2621,6 @@
           "title": "维他命",
           "sub": "Skier",
           "needed": 4,
-          "fir": true,
-          "collector": false
-        }
-      ]
-    },
-    {
-      "id": "635a758bfefc88a93f021b8a",
-      "name": "咸狗牛肉肠",
-      "icon": "./uploads/base/635a758bfefc88a93f021b8a-base-image.webp",
-      "requires_fir": true,
-      "filters": "task",
-      "total_need": 8,
-      "task_fir_need": 6,
-      "task_normal_need": 2,
-      "hideout_need": 0,
-      "collector_need": 0,
-      "sources": [
-        {
-          "type": "task",
-          "taskId": "69c277f3ea6da9c23e07f8d2",
-          "moduleId": "",
-          "title": "苦涩的胜利",
-          "sub": "BTR司机",
-          "needed": 2,
-          "fir": false,
-          "collector": false
-        },
-        {
-          "type": "task",
-          "taskId": "63a88045abf76d719f42d715",
-          "moduleId": "",
-          "title": "美味香肠",
-          "sub": "Jaeger",
-          "needed": 1,
-          "fir": true,
-          "collector": false
-        },
-        {
-          "type": "task",
-          "taskId": "event-christmas-dinner",
-          "moduleId": "",
-          "title": "圣诞晚餐",
-          "sub": "Prapor",
-          "needed": 5,
           "fir": true,
           "collector": false
         }
@@ -2919,6 +3017,40 @@
       ]
     },
     {
+      "id": "67586af7036d7f3da60c3612",
+      "name": "一罐酸黄瓜",
+      "icon": "./uploads/base/67586af7036d7f3da60c3612-base-image.webp",
+      "requires_fir": true,
+      "filters": "task",
+      "total_need": 6,
+      "task_fir_need": 6,
+      "task_normal_need": 0,
+      "hideout_need": 0,
+      "collector_need": 0,
+      "sources": [
+        {
+          "type": "task",
+          "taskId": "6b23950e626dbe7e720e00a7",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 3,
+          "fir": true,
+          "collector": false
+        },
+        {
+          "type": "task",
+          "taskId": "event-christmas-dinner",
+          "moduleId": "",
+          "title": "圣诞晚餐",
+          "sub": "Prapor",
+          "needed": 3,
+          "fir": true,
+          "collector": false
+        }
+      ]
+    },
+    {
       "id": "57347baf24597738002c6178",
       "name": "内存条",
       "icon": "./uploads/base/57347baf24597738002c6178-base-image.webp",
@@ -3220,7 +3352,7 @@
       "sources": [
         {
           "type": "task",
-          "taskId": "6744a9dfef61d56e020b5c4a",
+          "taskId": "6744a728352b4da8e003eda9",
           "moduleId": "",
           "title": "电池换新",
           "sub": "BTR司机",
@@ -3230,7 +3362,7 @@
         },
         {
           "type": "task",
-          "taskId": "6744a728352b4da8e003eda9",
+          "taskId": "6744a9dfef61d56e020b5c4a",
           "moduleId": "",
           "title": "电池换新",
           "sub": "BTR司机",
@@ -3326,30 +3458,6 @@
           "moduleId": "",
           "title": "亡羊补牢 - 信任",
           "sub": "Fence",
-          "needed": 5,
-          "fir": true,
-          "collector": false
-        }
-      ]
-    },
-    {
-      "id": "5bc9b156d4351e00367fbce9",
-      "name": "DevilDog蛋黄酱",
-      "icon": "./uploads/base/5bc9b156d4351e00367fbce9-base-image.webp",
-      "requires_fir": true,
-      "filters": "task",
-      "total_need": 5,
-      "task_fir_need": 5,
-      "task_normal_need": 0,
-      "hideout_need": 0,
-      "collector_need": 0,
-      "sources": [
-        {
-          "type": "task",
-          "taskId": "event-christmas-dinner",
-          "moduleId": "",
-          "title": "圣诞晚餐",
-          "sub": "Prapor",
           "needed": 5,
           "fir": true,
           "collector": false
@@ -3623,30 +3731,6 @@
           "title": "医疗站",
           "sub": "Lv.3",
           "needed": 1,
-          "fir": true,
-          "collector": false
-        }
-      ]
-    },
-    {
-      "id": "57347d692459774491567cf1",
-      "name": "豌豆罐头",
-      "icon": "./uploads/base/57347d692459774491567cf1-base-image.webp",
-      "requires_fir": true,
-      "filters": "task",
-      "total_need": 5,
-      "task_fir_need": 5,
-      "task_normal_need": 0,
-      "hideout_need": 0,
-      "collector_need": 0,
-      "sources": [
-        {
-          "type": "task",
-          "taskId": "event-christmas-dinner",
-          "moduleId": "",
-          "title": "圣诞晚餐",
-          "sub": "Prapor",
-          "needed": 5,
           "fir": true,
           "collector": false
         }
@@ -4106,30 +4190,6 @@
           "moduleId": "",
           "title": "短缺",
           "sub": "Therapist",
-          "needed": 3,
-          "fir": true,
-          "collector": false
-        }
-      ]
-    },
-    {
-      "id": "67586af7036d7f3da60c3612",
-      "name": "一罐酸黄瓜",
-      "icon": "./uploads/base/67586af7036d7f3da60c3612-base-image.webp",
-      "requires_fir": true,
-      "filters": "task",
-      "total_need": 3,
-      "task_fir_need": 3,
-      "task_normal_need": 0,
-      "hideout_need": 0,
-      "collector_need": 0,
-      "sources": [
-        {
-          "type": "task",
-          "taskId": "event-christmas-dinner",
-          "moduleId": "",
-          "title": "圣诞晚餐",
-          "sub": "Prapor",
           "needed": 3,
           "fir": true,
           "collector": false
@@ -8768,7 +8828,7 @@
       "sources": [
         {
           "type": "task",
-          "taskId": "6391d912f8e5dd32bf4e3ab2",
+          "taskId": "6391d9144b15ca31f76bc323",
           "moduleId": "",
           "title": "破镜重圆",
           "sub": "Mechanic",
@@ -8778,7 +8838,7 @@
         },
         {
           "type": "task",
-          "taskId": "6391d9144b15ca31f76bc323",
+          "taskId": "6391d912f8e5dd32bf4e3ab2",
           "moduleId": "",
           "title": "破镜重圆",
           "sub": "Mechanic",
