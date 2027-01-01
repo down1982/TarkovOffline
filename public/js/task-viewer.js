@@ -4,7 +4,7 @@
   const CARD_W_COMPACT = 236;
   const CARD_H_COMPACT = 74;
   const CARD_W_DETAIL = 312;
-  const CARD_H_DETAIL = 188;
+  const CARD_H_DETAIL = 214;
 
   const OBJ_ICONS = {
     kill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
@@ -1630,7 +1630,7 @@
                 <label class="drawer-obj-item ${st.done ? 'is-done' : (st.hasCount && st.current > 0 ? 'is-partial' : '')}">
                   <div class="drawer-obj-top">
                     <input type="checkbox" data-drawer-obj="${idx}" ${st.done ? 'checked' : ''}>
-                    ${st.done ? '<span class="obj-done-tick" aria-hidden="true">✓</span>' : renderObjIcon(txt, objTypes[idx])}
+                    ${renderObjIcon(txt, objTypes[idx])}
                     <span class="drawer-obj-text">${txt}</span>
                   </div>
                   ${progBar}
@@ -1776,7 +1776,7 @@
             <label class="objective-item ${st.done ? 'is-done' : (st.hasCount && st.current > 0 ? 'is-partial' : '')}">
               <div class="drawer-obj-top">
                 <input type="checkbox" data-task-id="${id}" data-obj-idx="${idx}" ${st.done ? 'checked' : ''}>
-                ${st.done ? '<span class="obj-done-tick" aria-hidden="true">✓</span>' : renderObjIcon(obj, objTypes[idx])}
+                ${renderObjIcon(obj, objTypes[idx])}
                 <span class="drawer-obj-text">${obj}</span>
               </div>
               ${progBar}
