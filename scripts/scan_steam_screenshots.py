@@ -251,6 +251,218 @@ def parse_detail_task_status(
     return None
 
 
+def is_completed_objective_bar(img_np: np.ndarray, yc: float, h: int, w: int) -> bool:
+    """
+    In EFT 1.4 right-side objective list, an in-progress objective bar has neutral dark grey
+    background RGB ~(43, 44, 46) (B - R ~ +3), whereas a completed objective bar has EFT's
+    deep slate-blue background RGB ~(17, 30, 36) (B - R ~ +19, G - R ~ +13) plus a cyan checkmark.
+    """
+    y = int(round(yc))
+    y1 = max(0, y - max(4, int(h * 0.004)))
+    y2 = min(h, y + max(4, int(h * 0.004)))
+    if y2 <= y1:
+        return False
+
+    # Sample pure left bar margin (x = 0.31..0.37) and right bar margin (x = 0.91..0.96)
+    for sx1_f, sx2_f in ((0.31, 0.37), (0.91, 0.96), (0.37, 0.43)):
+        sx1, sx2 = int(w * sx1_f), int(w * sx2_f)
+        patch = img_np[y1:y2, sx1:sx2]
+        if patch.size == 0:
+            continue
+        r = float(np.median(patch[:, :, 0]))
+        g = float(np.median(patch[:, :, 1]))
+        b = float(np.median(patch[:, :, 2]))
+        lum = (r + g + b) / 3.0
+        if lum < 10.0:
+            continue
+        if (b - r) >= 8.0 and (g - r) >= 5.0:
+            return True
+        # Clearly neutral grey bar -> not completed
+        if abs(b - r) <= 6.0 and lum >= 25.0:
+            return False
+
+    # Secondary check: bright cyan checkmark anywhere on the row (x = 0.35..0.96)
+    cy1 = max(0, y - max(8, int(h * 0.008)))
+    cy2 = min(h, y + max(8, int(h * 0.008)))
+    row_patch = img_np[cy1:cy2, int(w * 0.35):int(w * 0.96)]
+    if row_patch.size > 0:
+        fr = row_patch[:, :, 0].astype(float)
+        fg = row_patch[:, :, 1].astype(float)
+        fb = row_patch[:, :, 2].astype(float)
+        cyan_ratio = float(((fb > 160) & (fg > 130) & ((fb - fr) > 45)).mean())
+        if cyan_ratio > 0.0004:
+            return True
+    return False
+
+
+def norm_obj_text(s: str) -> str:
+    s = (s or "").lower().strip()
+    s = re.sub(r"\d+\s*/\s*\d+", "", s)
+    s = re.sub(r"[×x\*]\s*\d+", "", s)
+    s = re.sub(r"[（(]?\s*可选项?\s*[）)]?", "", s)
+    s = re.sub(r"[\s…\.。·,，:：!！?？\-_—–\"'“”‘’()（）\[\]【】]", "", s)
+    return s
+
+
+def extract_per_objective_progress(
+    detail_task: Dict[str, Any],
+    right_rows: List[Dict[str, Any]],
+    img_np: np.ndarray,
+    h: int,
+    w: int,
+) -> Tuple[List[Dict[str, Any]], Dict[str, bool]]:
+    """
+    Extract per-objective progress (index, current, total, done) from the right detail panel
+    and align each OCR row 1-to-1 with detail_task['objectives'].
+    """
+    task_objs = detail_task.get("objectives") or []
+    if not task_objs:
+        return [], {}
+
+    # Find vertical window between '目标' header and '奖励' header
+    y_start = h * 0.44
+    y_end = h * 0.89
+    for l in right_rows:
+        t = l["text"].strip()
+        if t in ("目标", "Objectives"):
+            y_start = max(y_start, l["bounds"][3] + 2)
+        elif t in ("奖励", "Rewards", "后续任务奖励") and l["bounds"][1] > y_start:
+            y_end = min(y_end, l["bounds"][1] - 2)
+            break
+
+    # Filter OCR boxes inside the objectives window (ignore left sub-icon column < 0.31w)
+    obj_boxes = [
+        l for l in right_rows
+        if l["bounds"][0] >= w * 0.305 and y_start <= ((l["bounds"][1] + l["bounds"][3]) * 0.5) <= y_end
+    ]
+    if not obj_boxes:
+        return [], {}
+
+    # Cluster boxes into visual rows by vertical center
+    obj_boxes.sort(key=lambda l: ((l["bounds"][1] + l["bounds"][3]) * 0.5, l["bounds"][0]))
+    row_tol = max(10.0, h * 0.017)
+    visual_rows: List[List[Dict[str, Any]]] = []
+    for box in obj_boxes:
+        yc = (box["bounds"][1] + box["bounds"][3]) * 0.5
+        if visual_rows:
+            prev_yc = sum((b["bounds"][1] + b["bounds"][3]) * 0.5 for b in visual_rows[-1]) / len(visual_rows[-1])
+            if abs(yc - prev_yc) <= row_tol:
+                visual_rows[-1].append(box)
+                continue
+        visual_rows.append([box])
+
+    parsed_rows = []
+    for vrow in visual_rows:
+        vrow.sort(key=lambda b: b["bounds"][0])
+        yc = sum((b["bounds"][1] + b["bounds"][3]) * 0.5 for b in vrow) / len(vrow)
+        raw_texts = [b["text"].strip() for b in vrow if b["text"].strip()]
+        joined = " ".join(raw_texts)
+        if not joined or joined in ("目标", "奖励", "初始装备"):
+            continue
+
+        cur_v: Optional[int] = None
+        max_v: Optional[int] = None
+        frac_str = ""
+        desc_parts = []
+        for rt in raw_texts:
+            fm = re.fullmatch(r"(\d+)\s*/\s*(\d+)", rt)
+            if fm:
+                cur_v, max_v = int(fm.group(1)), int(fm.group(2))
+                frac_str = f"{cur_v}/{max_v}"
+            else:
+                fm2 = re.search(r"(\d+)\s*/\s*(\d+)$", rt)
+                if fm2 and cur_v is None:
+                    cur_v, max_v = int(fm2.group(1)), int(fm2.group(2))
+                    frac_str = f"{cur_v}/{max_v}"
+                    desc_parts.append(rt[:fm2.start()].strip())
+                else:
+                    desc_parts.append(rt)
+
+        desc_text = " ".join(p for p in desc_parts if p).strip()
+        if not desc_text and not frac_str:
+            continue
+
+        bar_done = is_completed_objective_bar(img_np, yc, h, w)
+        if max_v is not None and max_v > 0 and cur_v is not None and cur_v >= max_v:
+            bar_done = True
+
+        parsed_rows.append({
+            "desc": desc_text,
+            "norm": norm_obj_text(desc_text),
+            "current": cur_v,
+            "total": max_v,
+            "frac": frac_str,
+            "done": bar_done,
+            "yc": yc,
+        })
+
+    if not parsed_rows:
+        return [], {}
+
+    # Align parsed_rows 1-to-1 with detail_task['objectives']
+    task_norms = [norm_obj_text(o) for o in task_objs]
+    n_rows = len(parsed_rows)
+    n_objs = len(task_objs)
+
+    # Score every (row_i, obj_j) pair
+    pairs = []
+    for ri, pr in enumerate(parsed_rows):
+        for oj, tn in enumerate(task_norms):
+            sim = difflib.SequenceMatcher(None, pr["norm"], tn).ratio() if (pr["norm"] and tn) else 0.0
+            # Substring boost for concise/truncated labels
+            if pr["norm"] and tn and len(pr["norm"]) >= 4 and (pr["norm"] in tn or tn in pr["norm"]):
+                sim = max(sim, 0.85)
+            # Item/number keyword boost (e.g. '×5' matches total=5)
+            if pr["total"] is not None:
+                tm = re.search(r"[×x]\s*(\d+)", task_objs[oj])
+                if tm and int(tm.group(1)) == pr["total"]:
+                    sim += 0.06
+            # Small positional tie-breaker (crucial when e.g. 'Find x15' & 'Hand over x15' or 1-to-1 rows)
+            if n_rows == n_objs and ri == oj:
+                sim += 0.08
+            elif abs(ri - oj) == 0:
+                sim += 0.03
+            pairs.append((sim, ri, oj))
+
+    pairs.sort(key=lambda x: x[0], reverse=True)
+    used_rows = set()
+    used_objs = set()
+    assignments: Dict[int, Dict[str, Any]] = {}
+    for sim, ri, oj in pairs:
+        if ri in used_rows or oj in used_objs:
+            continue
+        if sim < 0.32 and not (n_rows == 1 and n_objs == 1):
+            continue
+        used_rows.add(ri)
+        used_objs.add(oj)
+        assignments[oj] = parsed_rows[ri]
+
+    # Single-objective fallback if OCR text differed slightly
+    if not assignments and n_rows == 1 and n_objs == 1:
+        assignments[0] = parsed_rows[0]
+
+    prog_list: List[Dict[str, Any]] = []
+    done_map: Dict[str, bool] = {}
+    for oj in sorted(assignments.keys()):
+        pr = assignments[oj]
+        done_map[str(oj)] = bool(pr["done"])
+        entry: Dict[str, Any] = {
+            "index": oj,
+            "done": bool(pr["done"]),
+        }
+        if pr["current"] is not None and pr["total"] is not None:
+            entry["text"] = pr["frac"]
+            entry["current"] = pr["current"]
+            entry["total"] = pr["total"]
+        else:
+            entry["text"] = "✓" if pr["done"] else ""
+            entry["current"] = 1 if pr["done"] else 0
+            entry["total"] = 1
+        prog_list.append(entry)
+
+    return prog_list, done_map
+
+
 def parse_screenshot(
     img_path: str,
     ocr: RapidOCR,
@@ -287,6 +499,7 @@ def parse_screenshot(
         "daily_tasks": [],
         "unmatched_left_rows": [],
         "objective_progress": {},
+        "objective_done": {},
         "hideout_levels": {},
     }
 
@@ -478,23 +691,13 @@ def parse_screenshot(
                 seen_ids.add(detail_task["id"])
 
         if detail_task and detail_status != "completed":
-            obj_progress = []
-            for l in right_rows:
-                if l["bounds"][1] < h * 0.42:
-                    continue
-                if l["text"].strip() in ("奖励", "Rewards"):
-                    break
-                fm = re.search(r"(\d+)\s*/\s*(\d+)", l["text"])
-                if fm:
-                    cur_v, max_v = int(fm.group(1)), int(fm.group(2))
-                    obj_progress.append({
-                        "text": l["text"].strip(),
-                        "current": cur_v,
-                        "total": max_v,
-                        "done": cur_v >= max_v and max_v > 0,
-                    })
+            obj_progress, obj_done = extract_per_objective_progress(
+                detail_task, right_rows, img_np, h, w
+            )
             if obj_progress:
                 info["objective_progress"][detail_task["id"]] = obj_progress
+            if obj_done:
+                info["objective_done"][detail_task["id"]] = obj_done
 
         return info
 

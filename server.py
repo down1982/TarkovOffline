@@ -283,6 +283,25 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
             if progs and t_prog["objectiveProgress"].get(str(tid)) != progs:
                 t_prog["objectiveProgress"][str(tid)] = progs
                 changed = True
+            # Also sync per-objective completion booleans from indexed progress entries
+            if isinstance(progs, list):
+                obj_map = t_prog["objectives"].setdefault(str(tid), {})
+                for item in progs:
+                    if isinstance(item, dict) and item.get("index") is not None:
+                        idx_k = str(item["index"])
+                        val = bool(item.get("done"))
+                        if obj_map.get(idx_k) != val:
+                            obj_map[idx_k] = val
+                            changed = True
+
+        for tid, done_map in (parsed.get("objective_done") or {}).items():
+            if isinstance(done_map, dict):
+                obj_map = t_prog["objectives"].setdefault(str(tid), {})
+                for idx_k, val in done_map.items():
+                    bval = bool(val)
+                    if obj_map.get(str(idx_k)) != bval:
+                        obj_map[str(idx_k)] = bval
+                        changed = True
 
         if parsed.get("hideout_levels"):
             h_prog = mode_bucket.setdefault("hideout", {"stations": {}, "items": {}})

@@ -318,10 +318,86 @@
       return !this.isTaskCompleted(id) && !!this.progress.active?.[id];
     }
 
+    getObjectiveEntry(taskId, objIdx) {
+      const id = String(taskId);
+      const taskDone = this.isTaskCompleted(id);
+      const task = this.tasksMap.get(id);
+      const objCount = (task && Array.isArray(task.objectives)) ? task.objectives.length : 0;
+      const list = this.progress.objectiveProgress?.[id];
+      let matched = null;
+      if (Array.isArray(list)) {
+        matched = list.find(x => x && typeof x === 'object' && x.index === objIdx) || null;
+        if (!matched && objCount === 1 && objIdx === 0 && list.length === 1 && list[0].index === undefined) {
+          matched = list[0];
+        }
+      }
+      const manualDone = !!this.progress.objectives?.[id]?.[objIdx];
+      const done = taskDone || manualDone || !!(matched && matched.done);
+      const hasCount = !!(matched && Number(matched.total) > 1);
+      const current = hasCount ? (taskDone ? Number(matched.total) : Number(matched.current || 0)) : (done ? 1 : 0);
+      const total = hasCount ? Number(matched.total) : 1;
+      const fracText = hasCount ? `${current}/${total}` : '';
+      const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((current / total) * 100))) : (done ? 100 : 0);
+      return { done, hasCount, current, total, fracText, pct };
+    }
+
     getObjectiveFractionLabel(taskId) {
-      const arr = this.progress.objectiveProgress?.[String(taskId)];
-      if (!Array.isArray(arr) || arr.length === 0) return '';
-      return arr.map(x => `${x.current}/${x.total}`).join(' · ');
+      const id = String(taskId);
+      const task = this.tasksMap.get(id);
+      const objs = (task && Array.isArray(task.objectives)) ? task.objectives : [];
+      if (objs.length === 0) return '';
+      if (objs.length === 1) {
+        const st = this.getObjectiveEntry(id, 0);
+        if (st.fracText) return st.done ? `${st.fracText} ✓` : st.fracText;
+        return st.done ? '1/1 ✓' : '';
+      }
+      let doneCount = 0;
+      for (let i = 0; i < objs.length; i++) {
+        if (this.getObjectiveEntry(id, i).done) doneCount++;
+      }
+      if (doneCount > 0) return `${doneCount}/${objs.length} 完成`;
+      // If none completed yet, show single partial fraction if exactly 1 counted objective has progress > 0
+      const partials = [];
+      for (let i = 0; i < objs.length; i++) {
+        const st = this.getObjectiveEntry(id, i);
+        if (st.hasCount && st.current > 0) partials.push(st.fracText);
+      }
+      if (partials.length === 1) return partials[0];
+      return '';
+    }
+
+    renderCardObjectivesHtml(task) {
+      const id = String(task.id);
+      const objs = task.objectives || [];
+      const objTypes = task.objective_types || [];
+      const objCount = objs.length;
+      if (objCount === 0) return '';
+      const maxShown = objCount <= 2 ? objCount : 3;
+      const clampCls = objCount === 1 ? 'clamp-3' : objCount === 2 ? 'clamp-2' : 'clamp-1';
+      let hiddenDone = 0;
+      for (let i = maxShown; i < objCount; i++) {
+        if (this.getObjectiveEntry(id, i).done) hiddenDone++;
+      }
+      const rowsHtml = objs.slice(0, maxShown).map((o, idx) => {
+        const st = this.getObjectiveEntry(id, idx);
+        const safeAttr = String(o).replace(/"/g, '&quot;');
+        const stateCls = st.done ? ' is-obj-done' : (st.hasCount && st.current > 0 ? ' is-obj-partial' : '');
+        const icoHtml = st.done
+          ? '<span class="obj-done-tick" title="已完成" aria-label="已完成">✓</span>'
+          : renderObjIcon(o, objTypes[idx]);
+        const badgeHtml = st.done
+          ? `<span class="tt-obj-badge is-done">${st.fracText ? st.fracText + ' ' : ''}✓</span>`
+          : (st.hasCount ? `<span class="tt-obj-badge ${st.current > 0 ? 'is-partial' : ''}">${st.fracText}</span>` : '');
+        const barHtml = st.hasCount
+          ? `<span class="tt-obj-bar"><span class="tt-obj-bar-fill ${st.done ? 'is-done' : ''}" style="width:${st.pct}%"></span></span>`
+          : '';
+        return `<div class="tt-obj-row${stateCls}" title="${safeAttr}"><div class="tt-obj-line">${icoHtml}<span class="tt-obj-text ${clampCls}">${o}</span>${badgeHtml}</div>${barHtml}</div>`;
+      }).join('');
+      const moreCount = objCount - maxShown;
+      const moreText = hiddenDone > 0
+        ? `还有 ${moreCount} 项（${hiddenDone} 项已完成），点击查看全部`
+        : `还有 ${moreCount} 项，点击查看全部`;
+      return `<div class="tt-card-objs">${rowsHtml}${moreCount > 0 ? `<div class="tt-obj-more">${moreText}</div>` : ''}</div>`;
     }
 
     isTaskAvailable(taskId) {
@@ -1341,16 +1417,8 @@
         el.style.height = `${pos.h}px`;
 
         const objs = task.objectives || [];
-        const objTypes = task.objective_types || [];
         const objCount = objs.length;
-        const maxShown = objCount <= 2 ? objCount : 3;
-        const clampCls = objCount === 1 ? 'clamp-4' : objCount === 2 ? 'clamp-2' : 'clamp-1';
-        const objectivesHtml = !this.compactMode
-          ? `<div class="tt-card-objs">${objs.slice(0, maxShown).map((o, idx) => {
-              const safeAttr = String(o).replace(/"/g, '&quot;');
-              return `<div class="tt-obj-row" title="${safeAttr}">${renderObjIcon(o, objTypes[idx])}<span class="tt-obj-text ${clampCls}">${o}</span></div>`;
-            }).join('')}${objCount > maxShown ? `<div class="tt-obj-more">还有 ${objCount - maxShown} 项，点击查看全部</div>` : ''}</div>`
-          : '';
+        const objectivesHtml = !this.compactMode ? this.renderCardObjectivesHtml(task) : '';
 
         el.innerHTML = `
           <div class="tt-card-accent"></div>
@@ -1471,6 +1539,14 @@
           chk.textContent = isDone ? '✓' : '';
           chk.title = isDone ? '取消完成' : '标记完成';
         }
+
+        if (!this.compactMode) {
+          const task = this.tasksMap.get(id);
+          const objsBox = el.querySelector('.tt-card-objs');
+          if (task && objsBox) {
+            objsBox.outerHTML = this.renderCardObjectivesHtml(task);
+          }
+        }
       });
     }
 
@@ -1542,22 +1618,26 @@
       if (bodyEl) {
         const objs = task.objectives || [];
         const objTypes = task.objective_types || [];
+        let doneObjCount = 0;
         const objHtml = objs.length > 0
           ? objs.map((txt, idx) => {
-              const checked = isDone || !!objProg[idx];
+              const st = this.getObjectiveEntry(id, idx);
+              if (st.done) doneObjCount++;
+              const progBar = st.hasCount
+                ? `<div class="obj-prog-wrap"><div class="obj-prog-track"><div class="obj-prog-fill ${st.done ? 'is-done' : ''}" style="width:${st.pct}%"></div></div><span class="obj-prog-num ${st.done ? 'is-done' : (st.current > 0 ? 'is-partial' : '')}">${st.fracText}${st.done ? ' ✓' : ''}</span></div>`
+                : (st.done ? '<span class="obj-done-pill">已完成 ✓</span>' : '');
               return `
-                <label class="drawer-obj-item ${checked ? 'is-done' : ''}">
-                  <input type="checkbox" data-drawer-obj="${idx}" ${checked ? 'checked' : ''}>
-                  ${renderObjIcon(txt, objTypes[idx])}
-                  <span class="drawer-obj-text">${txt}</span>
+                <label class="drawer-obj-item ${st.done ? 'is-done' : (st.hasCount && st.current > 0 ? 'is-partial' : '')}">
+                  <div class="drawer-obj-top">
+                    <input type="checkbox" data-drawer-obj="${idx}" ${st.done ? 'checked' : ''}>
+                    ${st.done ? '<span class="obj-done-tick" aria-hidden="true">✓</span>' : renderObjIcon(txt, objTypes[idx])}
+                    <span class="drawer-obj-text">${txt}</span>
+                  </div>
+                  ${progBar}
                 </label>
               `;
             }).join('')
           : '<div class="drawer-empty">暂无细分目标</div>';
-
-        const scanProgressNote = (isProg && fracLabel)
-          ? `<div class="drawer-scan-note">截图识别当前进度：<strong>${fracLabel}</strong></div>`
-          : '';
 
         const parents = (this.parentsMap.get(id) || []).map(pid => this.tasksMap.get(pid)).filter(Boolean);
         const children = (this.childrenMap.get(id) || []).map(cid => this.tasksMap.get(cid)).filter(Boolean);
@@ -1571,8 +1651,7 @@
 
         bodyEl.innerHTML = `
           <div class="drawer-section">
-            <div class="drawer-sec-title">任务目标 (${objs.filter((_, i) => isDone || objProg[i]).length}/${objs.length})</div>
-            ${scanProgressNote}
+            <div class="drawer-sec-title">任务目标 (${doneObjCount}/${objs.length})</div>
             <div class="drawer-obj-list">${objHtml}</div>
           </div>
           ${parents.length > 0 ? `
@@ -1686,13 +1765,21 @@
         const objProgress = this.progress.objectives[id] || {};
 
         const objTypes = t.objective_types || [];
+        let listDoneCount = 0;
         const objectivesHtml = (t.objectives || []).map((obj, idx) => {
-          const checked = isDone || !!objProgress[idx];
+          const st = this.getObjectiveEntry(id, idx);
+          if (st.done) listDoneCount++;
+          const progBar = st.hasCount
+            ? `<div class="obj-prog-wrap"><div class="obj-prog-track"><div class="obj-prog-fill ${st.done ? 'is-done' : ''}" style="width:${st.pct}%"></div></div><span class="obj-prog-num ${st.done ? 'is-done' : (st.current > 0 ? 'is-partial' : '')}">${st.fracText}${st.done ? ' ✓' : ''}</span></div>`
+            : (st.done ? '<span class="obj-done-pill">✓</span>' : '');
           return `
-            <label class="objective-item ${checked ? 'is-done' : ''}">
-              <input type="checkbox" data-task-id="${id}" data-obj-idx="${idx}" ${checked ? 'checked' : ''}>
-              ${renderObjIcon(obj, objTypes[idx])}
-              <span>${obj}</span>
+            <label class="objective-item ${st.done ? 'is-done' : (st.hasCount && st.current > 0 ? 'is-partial' : '')}">
+              <div class="drawer-obj-top">
+                <input type="checkbox" data-task-id="${id}" data-obj-idx="${idx}" ${st.done ? 'checked' : ''}>
+                ${st.done ? '<span class="obj-done-tick" aria-hidden="true">✓</span>' : renderObjIcon(obj, objTypes[idx])}
+                <span class="drawer-obj-text">${obj}</span>
+              </div>
+              ${progBar}
             </label>
           `;
         }).join('');
@@ -1725,7 +1812,7 @@
 
             <div class="task-card-actions">
               <span style="font-size:12px;color:var(--text-muted);">
-                ${t.objectives ? `${Object.keys(objProgress).filter(k => objProgress[k]).length} / ${t.objectives.length} 目标` : ''}
+                ${t.objectives ? `${listDoneCount} / ${t.objectives.length} 目标完成` : ''}
               </span>
               <button type="button" class="btn-toggle-task" data-list-toggle="${id}">
                 ${isDone ? '✔ 取消完成' : '一键完成任务'}
