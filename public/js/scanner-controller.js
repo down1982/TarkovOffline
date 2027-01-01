@@ -304,10 +304,16 @@
           const rows = scans.slice(0, 5).map((s) => {
             const tm = s.time ? new Date(s.time).toLocaleTimeString() : '';
             const details = [];
-            if (s.trader) details.push(s.trader);
-            if (s.activeCount) details.push(`进行中 ${s.activeCount}`);
-            if (s.completedCount) details.push(`已完成 ${s.completedCount}`);
-            if (s.matchedItems && s.matchedItems.length) details.push(`物品 ${s.matchedItems.length}`);
+            if (s.screenType === 'hideout' && s.hideoutCount) {
+              details.push(`藏身处 · ${s.hideoutCount} 设施`);
+            } else if (s.screenType === 'container' && s.containerTypes) {
+              details.push(`${s.containerSlot || s.containerName || '容器'} · ${s.containerTypes} 种 / ${s.containerPieces} 件`);
+            } else {
+              if (s.trader) details.push(s.trader);
+              if (s.activeCount) details.push(`进行中 ${s.activeCount}`);
+              if (s.completedCount) details.push(`已完成 ${s.completedCount}`);
+              if (s.matchedItems && s.matchedItems.length) details.push(`物品 ${s.matchedItems.length}`);
+            }
             if (details.length === 0) details.push(s.screenType || '已识别');
             return `
               <div class="watcher-recent-row">

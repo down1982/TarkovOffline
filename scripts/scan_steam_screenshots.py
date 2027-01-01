@@ -701,18 +701,44 @@ def parse_screenshot(
 
         return info
 
-    # 4. Hideout screen fallback (if screenshot shows station names + levels)
-    if "藏身处" in full_text and any(st["name"] in full_text for st in stations[:10]):
+    # 4. Hideout screen (3D overview floating hex badges + bottom station carousel bar)
+    top_left_text = " ".join(l["text"] for l in lines if l["bounds"][1] < h * 0.12 and l["bounds"][0] < w * 0.20)
+    bar_text = " ".join(l["text"] for l in lines if h * 0.88 <= l["bounds"][1] <= h * 0.97)
+    station_hits_in_bar = sum(1 for st in stations if st["name"] in bar_text)
+    is_hideout_screen = (
+        ("藏身处" in top_left_text)
+        or ("藏身处" in full_text and station_hits_in_bar >= 2)
+        or (station_hits_in_bar >= 3 and ("锁定中" in bar_text or "进入" in full_text))
+    )
+    if is_hideout_screen:
         info["screen_type"] = "hideout"
-        for st in stations:
-            name = st["name"]
-            for l in lines:
-                if name in l["text"]:
-                    # Search nearby text on same line for level number
-                    lm = re.search(r"(?:Lv\.?|等级)\s*(\d)", l["text"], re.IGNORECASE)
-                    if lm:
-                        info["hideout_levels"][st["id"]] = int(lm.group(1))
+        try:
+            from scripts.visual_matchers import get_visual_matcher
+            vm = get_visual_matcher()
+            hd_res = vm.parse_hideout_screen(img_np, lines)
+            info["hideout_levels"] = hd_res.get("stations") or {}
+            info["hideout_named"] = hd_res.get("matched_names") or {}
+        except Exception:
+            for st in stations:
+                name = st["name"]
+                for l in lines:
+                    if name in l["text"]:
+                        lm = re.search(r"(?:Lv\.?|等级)\s*(\d)", l["text"], re.IGNORECASE)
+                        if lm:
+                            info["hideout_levels"][st["id"]] = int(lm.group(1))
         return info
+
+    # 5. Container popup window (Lucky Scav Junkbox, Item Case, Meds Case, etc.)
+    try:
+        from scripts.visual_matchers import get_visual_matcher
+        vm = get_visual_matcher()
+        c_res = vm.parse_container_screen(img_np, lines, ocr=ocr)
+        if c_res and c_res.get("total_items", 0) > 0:
+            info["screen_type"] = "container"
+            info["container_scan"] = c_res
+            return info
+    except Exception:
+        pass
 
     return info
 
@@ -836,8 +862,17 @@ def main():
                 print(f"  [?] 未匹配文本: {', '.join(res['unmatched_left_rows'])}")
 
         elif res["screen_type"] == "hideout" and res["hideout_levels"]:
-            merged_backup["hideout"]["stations"].update(res["hideout_levels"])
-            print(f"  藏身处设施等级: {res['hideout_levels']}")
+            for sid, lv in res["hideout_levels"].items():
+                if int(merged_backup["hideout"]["stations"].get(sid) or 0) < int(lv):
+                    merged_backup["hideout"]["stations"][sid] = int(lv)
+            print(f"  藏身处设施等级 ({len(res['hideout_levels'])}): {res.get('hideout_named') or res['hideout_levels']}")
+
+        elif res["screen_type"] == "container" and res.get("container_scan"):
+            cs = res["container_scan"]
+            counts = cs.get("matched_counts") or {}
+            print(f"  容器清点 [{cs.get('container_name')}] ({cs.get('grid_size')}): {len(counts)} 种 / {sum(counts.values())} 件")
+            for iid, cnt in counts.items():
+                merged_backup["stash"][iid] = int(merged_backup["stash"].get(iid) or 0) + int(cnt)
 
     if any_unchecked_warning:
         merged_backup["scanMeta"]["warnings"].append(

@@ -199,6 +199,15 @@ def build_watcher_status_payload() -> dict:
     }
 
 
+def _multiset_jaccard(a: dict, b: dict) -> float:
+    keys = set(a.keys()) | set(b.keys())
+    if not keys:
+        return 0.0
+    inter = sum(min(int(a.get(k, 0)), int(b.get(k, 0))) for k in keys)
+    union = sum(max(int(a.get(k, 0)), int(b.get(k, 0))) for k in keys)
+    return float(inter) / float(union) if union > 0 else 0.0
+
+
 def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") -> dict:
     """
     Merge parsed screenshot results (active/completed tasks, objective fractions, hideout levels)
@@ -303,6 +312,7 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
                         obj_map[str(idx_k)] = bval
                         changed = True
 
+        container_slot_id = None
         if parsed.get("hideout_levels"):
             h_prog = mode_bucket.setdefault("hideout", {"stations": {}, "items": {}})
             h_prog.setdefault("stations", {})
@@ -310,6 +320,89 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
                 if int(h_prog["stations"].get(sid) or 0) < int(lv):
                     h_prog["stations"][sid] = int(lv)
                     changed = True
+
+        c_scan = parsed.get("container_scan")
+        if isinstance(c_scan, dict) and isinstance(c_scan.get("matched_counts"), dict):
+            c_counts = {str(k): int(v) for k, v in c_scan["matched_counts"].items() if int(v) > 0}
+            c_name = str(c_scan.get("container_name") or "容器").strip()
+            c_grid = list(c_scan.get("grid_size") or [])
+            if c_counts:
+                snaps = mode_bucket.setdefault("containerSnapshots", [])
+                if not isinstance(snaps, list):
+                    snaps = []
+                    mode_bucket["containerSnapshots"] = snaps
+
+                prev_keys = set()
+                for sn in snaps:
+                    if isinstance(sn, dict) and isinstance(sn.get("counts"), dict):
+                        prev_keys.update(str(k) for k in sn["counts"].keys())
+
+                # Match against existing snapshots of the same container type by weighted Jaccard similarity
+                best_idx = None
+                best_sim = -1.0
+                for idx, sn in enumerate(snaps):
+                    if not isinstance(sn, dict):
+                        continue
+                    if sn.get("name") == c_name and (not c_grid or sn.get("gridSize") == c_grid):
+                        sim = _multiset_jaccard(sn.get("counts") or {}, c_counts)
+                        if sim > best_sim:
+                            best_sim = sim
+                            best_idx = idx
+
+                now_iso = datetime.now(timezone.utc).isoformat()
+                if best_idx is not None and best_sim >= 0.30:
+                    old_counts = snaps[best_idx].get("counts") or {}
+                    container_slot_id = snaps[best_idx].get("id") or f"{c_name}#{best_idx + 1}"
+                    if old_counts != c_counts:
+                        snaps[best_idx]["counts"] = c_counts
+                        snaps[best_idx]["updatedAt"] = now_iso
+                        changed = True
+                else:
+                    same_type_count = sum(1 for sn in snaps if isinstance(sn, dict) and sn.get("name") == c_name)
+                    container_slot_id = f"{c_name}#{same_type_count + 1}"
+                    snaps.append({
+                        "id": container_slot_id,
+                        "name": c_name,
+                        "gridSize": c_grid,
+                        "updatedAt": now_iso,
+                        "counts": c_counts,
+                    })
+                    changed = True
+
+                # Recompute total stash & hideout item counts across all active container snapshots
+                totals: dict = {}
+                for sn in snaps:
+                    if isinstance(sn, dict) and isinstance(sn.get("counts"), dict):
+                        for iid, cnt in sn["counts"].items():
+                            totals[str(iid)] = totals.get(str(iid), 0) + int(cnt)
+
+                stash_bucket = mode_bucket.setdefault("stash", {})
+                h_prog = mode_bucket.setdefault("hideout", {"stations": {}, "items": {}})
+                h_items = h_prog.setdefault("items", {})
+
+                hideout_item_ids = set()
+                try:
+                    if BASE_DIR not in sys.path:
+                        sys.path.append(BASE_DIR)
+                    from scripts.visual_matchers import get_visual_matcher
+                    hideout_item_ids = get_visual_matcher().hideout_item_ids
+                except Exception:
+                    pass
+
+                for iid in (prev_keys | set(totals.keys())):
+                    val = int(totals.get(iid, 0))
+                    if val > 0:
+                        if int(stash_bucket.get(iid) or 0) != val:
+                            stash_bucket[iid] = val
+                            changed = True
+                        if iid in hideout_item_ids and int(h_items.get(iid) or 0) != val:
+                            h_items[iid] = val
+                            changed = True
+                    else:
+                        if stash_bucket.pop(iid, None) is not None:
+                            changed = True
+                        if iid in hideout_item_ids and h_items.pop(iid, None) is not None:
+                            changed = True
 
         if changed:
             save["version"] = "2.1"
@@ -321,7 +414,7 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
             save["stash"] = pve_bucket.get("stash", {})
             atomic_write_json(SYNC_FILE, save)
 
-    return {"mode": target_mode, "changed": changed, "meta": get_sync_meta()}
+    return {"mode": target_mode, "changed": changed, "containerSlot": container_slot_id, "meta": get_sync_meta()}
 
 
 class TarkovHandler(SimpleHTTPRequestHandler):
@@ -560,9 +653,12 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 # Run smart trader-task/hideout/mode parser
                 parsed = parse_screenshot(filename, scanner.ocr, scanner.tasks, scanner.hideout_stations, img_input=img)
 
-                # For non-trader free screenshots (e.g. stash/item inspection), also run item/task matcher
+                # For non-trader/hideout/container free screenshots (e.g. item inspection), run generic OCR matcher
                 matched_items = []
-                if parsed.get("screen_type") not in ("trader_tasks", "skills"):
+                c_scan = parsed.get("container_scan")
+                if parsed.get("screen_type") == "container" and isinstance(c_scan, dict):
+                    matched_items = c_scan.get("matched_named") or []
+                elif parsed.get("screen_type") not in ("trader_tasks", "skills", "story_tasks", "hideout"):
                     lines = scanner.recognize_image(img)
                     generic = scanner.match_content(lines)
                     matched_items = generic.get("matched_items", [])
@@ -583,9 +679,20 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                     "activeTitles": [t["title"] for t in (parsed.get("active_tasks") or [])[:8]],
                     "completedTitles": [t["title"] for t in (parsed.get("completed_tasks") or [])[:8]],
                     "objectiveProgress": parsed.get("objective_progress") or {},
+                    "hideoutCount": len(parsed.get("hideout_levels") or {}),
+                    "hideoutNamed": parsed.get("hideout_named") or {},
+                    "containerSlot": merge_info.get("containerSlot"),
+                    "containerName": (c_scan or {}).get("container_name") if isinstance(c_scan, dict) else None,
+                    "containerTypes": len((c_scan or {}).get("matched_counts") or {}) if isinstance(c_scan, dict) else 0,
+                    "containerPieces": sum((c_scan or {}).get("matched_counts", {}).values()) if isinstance(c_scan, dict) else 0,
                     "matchedItems": [
-                        {"name": it["name"], "requires_fir": it.get("requires_fir", False), "total_need": it.get("total_need", 0)}
-                        for it in matched_items[:8]
+                        {
+                            "name": it["name"],
+                            "count": it.get("count", 1),
+                            "requires_fir": it.get("requires_fir", False),
+                            "total_need": it.get("total_need", 0),
+                        }
+                        for it in matched_items[:12]
                     ],
                     "saveUpdated": merge_info["changed"],
                 }
