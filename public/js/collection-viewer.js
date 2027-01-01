@@ -347,7 +347,7 @@
         card.innerHTML = `
           <div class="col-card-head">
             <div class="col-item-thumb">
-              <img src="${item.icon}" alt="${item.name}" decoding="async" onerror="this.src='./favicon.ico'">
+              <img src="${item.icon}" alt="${item.name}" loading="lazy" decoding="async" onerror="this.src='./favicon.ico'">
             </div>
             <div class="col-item-info">
               <div class="col-item-name" title="${item.name}">${item.name}</div>

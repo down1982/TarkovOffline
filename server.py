@@ -325,6 +325,8 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
 
 
 class TarkovHandler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
 
@@ -350,14 +352,23 @@ class TarkovHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Sync-Token, Authorization")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        if not self.path.startswith("/api/"):
-            self.send_header("Cache-Control", "no-cache")
-        else:
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
-        if self.path.endswith("sw.js"):
+        elif clean_path.startswith("/uploads/"):
+            self.send_header("Cache-Control", "public, max-age=86400")
+        else:
+            self.send_header("Cache-Control", "no-cache")
+        if clean_path.endswith("sw.js"):
             self.send_header("Service-Worker-Allowed", "/")
             self.send_header("Content-Type", "application/javascript; charset=utf-8")
         super().end_headers()
+
+    def copyfile(self, source, outputfile):
+        try:
+            super().copyfile(source, outputfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def guess_type(self, path):
         if path.endswith(".svg"):
@@ -620,7 +631,8 @@ class TarkovHandler(SimpleHTTPRequestHandler):
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
-    request_queue_size = 64
+    daemon_threads = True
+    request_queue_size = 256
 
 
 def run_server():

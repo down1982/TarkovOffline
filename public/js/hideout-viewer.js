@@ -202,7 +202,7 @@
         return `
           <button type="button" class="station-pill-btn ${isMax ? 'is-maxed' : ''} ${isSelected ? 'is-selected' : ''}" data-station-jump="${s.id}">
             <span class="station-pill-badge">${curLevel}/${s.max_level}</span>
-            <img src="${s.icon}" alt="${s.name}" onerror="this.src='./uploads/hideout/hideout.webp'">
+            <img src="${s.icon}" alt="${s.name}" loading="lazy" decoding="async" onerror="this.src='./uploads/hideout/hideout.webp'">
             <span class="station-pill-name">${s.name}</span>
           </button>
         `;
@@ -340,7 +340,7 @@
             <div>
               <div class="station-card-head">
                 <div class="station-card-info">
-                  <img src="${s.icon}" alt="${s.name}" onerror="this.src='./uploads/hideout/hideout.webp'">
+                  <img src="${s.icon}" alt="${s.name}" loading="lazy" decoding="async" onerror="this.src='./uploads/hideout/hideout.webp'">
                   <div>
                     <h3>${s.name}</h3>
                     <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
