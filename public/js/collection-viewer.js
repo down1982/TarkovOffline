@@ -13,7 +13,10 @@
       this.stashCounts = {}; // { [itemId]: number }
       
       this.activeFilter = 'all'; // 'all' | 'fir' | 'missing' | 'task' | 'hideout' | 'collector' | 'ready'
+      this.subview = 'audit';    // 'audit' | 'list'
       this.searchQuery = '';
+      this.guideEnrichment = {};
+      this.enrichedMode = null;
 
       this.initElements();
       this.loadUiPrefs();
@@ -25,6 +28,9 @@
     loadUiPrefs() {
       if (!window.TarkovStore || typeof window.TarkovStore.loadUiPrefs !== 'function') return;
       const prefs = window.TarkovStore.loadUiPrefs().collection || {};
+      if (prefs.subview === 'audit' || prefs.subview === 'list') {
+        this.subview = prefs.subview;
+      }
       if (typeof prefs.activeFilter === 'string' && prefs.activeFilter) {
         this.activeFilter = prefs.activeFilter;
       }
@@ -33,11 +39,33 @@
     saveUiPrefs() {
       if (!window.TarkovStore || typeof window.TarkovStore.saveUiPrefs !== 'function') return;
       window.TarkovStore.saveUiPrefs({
-        collection: { activeFilter: this.activeFilter }
+        collection: { subview: this.subview, activeFilter: this.activeFilter }
       });
     }
 
+    setSubview(nextSubview, { persist = true } = {}) {
+      this.subview = nextSubview === 'list' ? 'list' : 'audit';
+      if (persist) this.saveUiPrefs();
+      this.syncControlsUI();
+      if (this.subview === 'audit' && window.app?.boxAudit) {
+        window.app.boxAudit.loadList();
+      } else {
+        this.render();
+      }
+    }
+
     syncControlsUI() {
+      if (this.subviewButtons) {
+        this.subviewButtons.forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.collectionSubview === this.subview);
+        });
+      }
+      if (this.auditViewEl) {
+        this.auditViewEl.style.display = this.subview === 'audit' ? 'block' : 'none';
+      }
+      if (this.listViewEl) {
+        this.listViewEl.style.display = this.subview === 'list' ? 'block' : 'none';
+      }
       if (!this.filterButtons) return;
       let matched = false;
       this.filterButtons.forEach(btn => {
@@ -55,6 +83,9 @@
 
     initElements() {
       this.container = document.getElementById('view-collection');
+      this.auditViewEl = document.getElementById('collection-audit-view');
+      this.listViewEl = document.getElementById('collection-list-view');
+      this.subviewButtons = document.querySelectorAll('[data-collection-subview]');
       this.gridEl = document.getElementById('collection-grid');
       this.searchInput = document.getElementById('collection-search-input');
       this.filterButtons = document.querySelectorAll('[data-collection-filter]');
@@ -125,6 +156,14 @@
     }
 
     bindEvents() {
+      if (this.subviewButtons) {
+        this.subviewButtons.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.setSubview(btn.dataset.collectionSubview);
+          });
+        });
+      }
+
       if (this.searchInput) {
         this.searchInput.addEventListener('input', (e) => {
           this.searchQuery = e.target.value.trim().toLowerCase();
@@ -151,12 +190,34 @@
       });
     }
 
+    async loadGuideEnrichment(force = false) {
+      const mode = window.TarkovStore ? window.TarkovStore.getActiveMode() : 'pve';
+      if (!force && this.enrichedMode === mode && Object.keys(this.guideEnrichment).length > 0) {
+        return;
+      }
+      try {
+        const res = await fetch(`./api/guide/enrichment?mode=${encodeURIComponent(mode)}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.ok && data.items) {
+          this.guideEnrichment = data.items;
+          this.enrichedMode = mode;
+          if (window.app?.boxAudit && data.guideMeta) {
+            window.app.boxAudit.updateGuidePill(data.guideMeta);
+          }
+          if (this.subview === 'list') this.render();
+        }
+      } catch (_) {}
+    }
+
     async init() {
       try {
         const res = await fetch('./data/collection.json');
         const data = await res.json();
         this.items = data.items || [];
+        this.syncControlsUI();
         this.render();
+        this.loadGuideEnrichment();
       } catch (err) {
         console.error('Failed to load collection.json:', err);
       }
@@ -165,7 +226,13 @@
     // Refresh state when tab is activated
     refresh() {
       this.loadStorage();
-      this.render();
+      this.syncControlsUI();
+      this.loadGuideEnrichment();
+      if (this.subview === 'audit' && window.app?.boxAudit) {
+        window.app.boxAudit.loadList();
+      } else {
+        this.render();
+      }
     }
 
     // Compute remaining requirement for a single item after deducting completed tasks & hideout levels
@@ -344,8 +411,33 @@
         // Progress percentage
         const pct = calc.dynamicTotalNeeded > 0 ? Math.min(100, Math.round((calc.stash / calc.dynamicTotalNeeded) * 100)) : 100;
 
+        // Live tarkov-guide pricing & global channels strip
+        const gInfo = this.guideEnrichment[item.id];
+        let guideHtml = '';
+        if (gInfo) {
+          const fmtR = (v) => {
+            if (!v || v <= 0) return '—';
+            return v >= 10000 ? `${(v / 1000).toFixed(1)}k ₽` : `${v.toLocaleString()} ₽`;
+          };
+          const fleaTxt = gInfo.noFlea ? '禁跳蚤' : (gInfo.flea ? `跳蚤 ${fmtR(gInfo.flea)}` : '跳蚤 —');
+          const trTxt = gInfo.trader ? `${gInfo.trader.name} ${fmtR(gInfo.trader.price)}` : '';
+          const chTags = [];
+          if (gInfo.barters > 0) chTags.push(`<span class="ac-chip is-barter">兑换×${gInfo.barters}</span>`);
+          if (gInfo.crafts > 0) chTags.push(`<span class="ac-chip is-craft">制造×${gInfo.crafts}</span>`);
+          if (gInfo.craftable) chTags.push('<span class="ac-chip is-fir-craft">可自造FIR</span>');
+          guideHtml = `
+            <div class="col-guide-strip" data-action="open-guide-detail" title="点击查看全部兑换/制造/任务/藏身处渠道">
+              <div class="col-guide-prices">
+                <span class="price-flea">${fleaTxt}</span>
+                ${trTxt ? `<span class="price-sep">·</span><span class="price-trader">${trTxt}</span>` : ''}
+              </div>
+              <div class="col-guide-chips">${chTags.join('')}<span class="col-guide-more">渠道 →</span></div>
+            </div>
+          `;
+        }
+
         card.innerHTML = `
-          <div class="col-card-head">
+          <div class="col-card-head" data-action="open-guide-detail" style="cursor:pointer;" title="点击查看跳蚤行情与全部使用渠道">
             <div class="col-item-thumb">
               <img src="${item.icon}" alt="${item.name}" loading="lazy" decoding="async" onerror="this.src='./favicon.ico'">
             </div>
@@ -354,6 +446,8 @@
               <div class="col-item-tags">${tagsHtml}</div>
             </div>
           </div>
+
+          ${guideHtml}
 
           <div class="col-card-body">
             <div class="col-need-row">
@@ -428,6 +522,14 @@
         });
 
         fillBtn.addEventListener('click', () => updateCount(calc.dynamicTotalNeeded));
+
+        card.querySelectorAll('[data-action="open-guide-detail"]').forEach((el) => {
+          el.addEventListener('click', () => {
+            if (window.ItemDetailModal) {
+              window.ItemDetailModal.open(item.id, item.name);
+            }
+          });
+        });
 
         toggleSources.addEventListener('click', () => {
           const isHidden = sourcesList.style.display === 'none';

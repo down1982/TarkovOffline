@@ -171,13 +171,16 @@
         const data = await res.json();
         if (!data || !data.ok) return;
 
-        // Detect newly ingested screenshot with save update and refresh UI smoothly
+        // Detect newly ingested screenshot and refresh either save or stateless box audit smoothly
         const latest = data.recentScans && data.recentScans[0];
         if (latest && latest.time && latest.time !== this.lastKnownScanTime) {
           const hadPrev = this.lastKnownScanTime !== null;
           this.lastKnownScanTime = latest.time;
           if (hadPrev && latest.saveUpdated && window.app?.serverSync) {
             window.app.serverSync.pull({ silent: true });
+          }
+          if (hadPrev && latest.screenType === 'container' && window.app?.boxAudit) {
+            window.app.boxAudit.loadList(latest.auditId || '');
           }
         }
 
@@ -304,10 +307,16 @@
           const rows = scans.slice(0, 5).map((s) => {
             const tm = s.time ? new Date(s.time).toLocaleTimeString() : '';
             const details = [];
+            let actionHtml = '';
             if (s.screenType === 'hideout' && s.hideoutCount) {
               details.push(`藏身处 · ${s.hideoutCount} 设施`);
-            } else if (s.screenType === 'container' && s.containerTypes) {
-              details.push(`${s.containerSlot || s.containerName || '容器'} · ${s.containerTypes} 种 / ${s.containerPieces} 件`);
+            } else if (s.screenType === 'container') {
+              const t = s.auditTotals || {};
+              const clearable = (t.sellTraderCount || 0) + (t.sellFleaCount || 0) + (t.excessCount || 0);
+              details.push(`${s.containerName || '容器'} · 识别 ${t.recognizedItems || s.containerPieces || 0} 件 · 可清 ${clearable} 件`);
+              if (s.auditId) {
+                actionHtml = `<button type="button" class="watcher-audit-link" data-open-audit="${this.escapeHtml(s.auditId)}">清仓图 →</button>`;
+              }
             } else {
               if (s.trader) details.push(s.trader);
               if (s.activeCount) details.push(`进行中 ${s.activeCount}`);
@@ -319,11 +328,23 @@
               <div class="watcher-recent-row">
                 <span class="watcher-recent-file" title="${this.escapeHtml(s.file)}">${this.escapeHtml(s.file)}</span>
                 <span class="watcher-recent-meta">${this.escapeHtml(details.join(' · '))}</span>
+                ${actionHtml}
                 <span class="watcher-recent-time">${tm}</span>
               </div>
             `;
           }).join('');
           this.watcherRecentList.innerHTML = `<div class="watcher-recent-head">最近自动识图</div>${rows}`;
+          this.watcherRecentList.querySelectorAll('[data-open-audit]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const aid = btn.dataset.openAudit;
+              this.close();
+              if (window.app) {
+                window.app.switchTab('view-collection');
+                window.app.collectionViewer?.setSubview('audit');
+                window.app.boxAudit?.loadList(aid);
+              }
+            });
+          });
         }
       }
     }
@@ -457,16 +478,26 @@
       this.resultsEl.innerHTML = '';
 
       try {
+        const mode = window.TarkovStore ? window.TarkovStore.getActiveMode() : 'pve';
         const res = await fetch('./api/scanner/recognize', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64Image })
+          body: JSON.stringify({ image: base64Image, mode })
         });
 
         const json = await res.json();
         this.loadingEl.style.display = 'none';
 
         if (json.code === 0 && json.data) {
+          if (json.data.screen_type === 'container' && json.data.audit) {
+            this.close();
+            if (window.app) {
+              window.app.switchTab('view-collection');
+              window.app.collectionViewer?.setSubview('audit');
+              window.app.boxAudit?.showAuditFromResult(json.data.audit);
+            }
+            return;
+          }
           this.currentMatches = json.data;
           this.renderResults(json.data, base64Image);
         } else {
@@ -537,6 +568,16 @@
           const sourcesHtml = (it.sources || []).map(s => `
             <span class="mat-source-tag">${this.escapeHtml(s.title)} ${this.escapeHtml(s.sub || '')} ×${s.needed}</span>
           `).join('');
+          const g = it.guide;
+          const fmtR = (v) => (!v || v <= 0) ? '—' : (v >= 10000 ? `${(v / 1000).toFixed(1)}k ₽` : `${v.toLocaleString()} ₽`);
+          const priceLine = g
+            ? `<div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                 <span style="color:#c4b5fd;">${g.noFlea ? '禁跳蚤' : `跳蚤 ${fmtR(g.flea)}`}</span>
+                 ${g.trader ? `<span style="color:#6ee7b7;">${this.escapeHtml(g.trader.name)} ${fmtR(g.trader.price)}</span>` : ''}
+                 ${g.barters > 0 ? `<span class="ac-chip is-barter">兑换×${g.barters}</span>` : ''}
+                 ${g.crafts > 0 ? `<span class="ac-chip is-craft">制造×${g.crafts}</span>` : ''}
+               </div>`
+            : '';
 
           return `
             <div class="scanner-match-card" style="border-left: 3px solid #38bdf8;">
@@ -545,13 +586,17 @@
                   <img src="${it.icon}" alt="${this.escapeHtml(it.name)}" onerror="this.src='./favicon.ico'">
                 </div>
                 <div style="flex:1;min-width:0;">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <strong style="color:#f1f5f9;font-size:13.5px;">${this.escapeHtml(it.name)}</strong>
-                    <span style="font-size:12px;font-weight:600;color:${it.requires_fir ? '#f87171' : '#34d399'};">
-                      ${it.requires_fir ? '需战局带出 (FIR)' : '可跳蚤购买'}
-                    </span>
-                    <span style="font-size:12px;color:#94a3b8;">共需 ${it.total_need} 件</span>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <strong style="color:#f1f5f9;font-size:13.5px;">${this.escapeHtml(it.name)}</strong>
+                      <span style="font-size:12px;font-weight:600;color:${it.requires_fir ? '#f87171' : '#34d399'};">
+                        ${it.requires_fir ? '需战局带出 (FIR)' : '可跳蚤购买'}
+                      </span>
+                      <span style="font-size:12px;color:#94a3b8;">共需 ${it.total_need} 件</span>
+                    </div>
+                    <button type="button" class="audit-detail-btn" data-scanner-item-id="${this.escapeHtml(it.id)}" data-scanner-item-name="${this.escapeHtml(it.name)}">全部渠道 →</button>
                   </div>
+                  ${priceLine}
                   <div class="mat-source-tags" style="margin-top:6px;">${sourcesHtml}</div>
                 </div>
               </div>
@@ -618,6 +663,14 @@
           batchBtn.classList.add('is-done-action');
         });
       }
+
+      this.resultsEl.querySelectorAll('[data-scanner-item-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (window.ItemDetailModal) {
+            window.ItemDetailModal.open(btn.dataset.scannerItemId, btn.dataset.scannerItemName || '');
+          }
+        });
+      });
 
       this.resultsEl.querySelectorAll('.scanner-task-check').forEach(chk => {
         chk.addEventListener('change', () => {

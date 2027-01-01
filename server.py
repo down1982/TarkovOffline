@@ -2,10 +2,13 @@ import base64
 import hmac
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +24,9 @@ PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 SYNC_FILE = os.environ.get("TARKOV_SYNC_FILE", os.path.join(DATA_DIR, "progress_save.json"))
 WATCHER_CONFIG_FILE = os.environ.get("TARKOV_WATCHER_CONFIG", os.path.join(DATA_DIR, "watcher_config.json"))
+BOX_AUDITS_FILE = os.path.join(DATA_DIR, "box_audits.json")
+AUDIT_IMAGES_DIR = os.path.join(DATA_DIR, "audit_images")
+MAX_BOX_AUDITS = 8
 MAX_SYNC_BYTES = 2 * 1024 * 1024  # 2 MB safety cap
 MAX_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MB safety cap for uncompressed PixPin 2K/4K PNGs
 
@@ -43,6 +49,8 @@ scanner_engine = None
 scanner_lock = threading.Lock()
 sync_lock = threading.Lock()
 watcher_lock = threading.Lock()
+audit_lock = threading.Lock()
+icon_fetch_lock = threading.Lock()
 
 # Runtime state for DELTA screenshot watcher agent
 watcher_runtime = {
@@ -199,6 +207,114 @@ def build_watcher_status_payload() -> dict:
     }
 
 
+def get_guide():
+    if BASE_DIR not in sys.path:
+        sys.path.append(BASE_DIR)
+    from scripts.guide_foundation import get_guide_foundation
+    return get_guide_foundation()
+
+
+def get_mode_save_bucket(mode: str = "pve") -> dict:
+    m = normalize_mode(mode)
+    with sync_lock:
+        save = load_sync_data()
+    if not isinstance(save, dict):
+        return {}
+    modes = save.get("modes")
+    if isinstance(modes, dict) and isinstance(modes.get(m), dict):
+        return modes[m]
+    if m == "pve":
+        return {
+            "tasks": save.get("tasks") or {},
+            "hideout": save.get("hideout") or {},
+            "stash": save.get("stash") or {},
+            "doneItems": save.get("doneItems") or {},
+        }
+    return {}
+
+
+def load_box_audits() -> list:
+    if not os.path.exists(BOX_AUDITS_FILE):
+        return []
+    try:
+        with open(BOX_AUDITS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def store_box_audit(container_scan: dict, filename: str, mode: str) -> dict:
+    """
+    Save a stateless container screenshot audit snapshot (raw slot detections + cropped grid JPEG).
+    Never modifies progress_save.json. Dynamically re-evaluated on read against live guide prices
+    and latest completed tasks/hideout levels.
+    """
+    os.makedirs(AUDIT_IMAGES_DIR, exist_ok=True)
+    audit_id = uuid.uuid4().hex[:12]
+    crop_bytes = container_scan.get("crop_jpeg")
+    has_image = False
+    if isinstance(crop_bytes, (bytes, bytearray)) and len(crop_bytes) > 0:
+        img_path = os.path.join(AUDIT_IMAGES_DIR, f"{audit_id}.jpg")
+        with open(img_path, "wb") as f:
+            f.write(crop_bytes)
+        has_image = True
+
+    raw_entry = {
+        "auditId": audit_id,
+        "file": filename,
+        "mode": normalize_mode(mode),
+        "capturedAt": datetime.now(timezone.utc).isoformat(),
+        "hasImage": has_image,
+        "container_name": container_scan.get("container_name") or "容器",
+        "grid_size": container_scan.get("grid_size") or [14, 14],
+        "occupied_cells": int(container_scan.get("occupied_cells") or 0),
+        "total_items": int(container_scan.get("total_items") or 0),
+        "slots": container_scan.get("slots") or [],
+    }
+
+    with audit_lock:
+        entries = load_box_audits()
+        # Replace older entry with identical filename to avoid cluttering history on re-scans
+        removed_ids = []
+        filtered = []
+        for e in entries:
+            if isinstance(e, dict) and e.get("file") == filename and filename not in ("clipboard.png", "upload.png"):
+                if e.get("auditId"):
+                    removed_ids.append(e["auditId"])
+                continue
+            filtered.append(e)
+        filtered.insert(0, raw_entry)
+        for overflow in filtered[MAX_BOX_AUDITS:]:
+            if isinstance(overflow, dict) and overflow.get("auditId"):
+                removed_ids.append(overflow["auditId"])
+        filtered = filtered[:MAX_BOX_AUDITS]
+        atomic_write_json(BOX_AUDITS_FILE, filtered)
+
+        for rid in removed_ids:
+            old_img = os.path.join(AUDIT_IMAGES_DIR, f"{rid}.jpg")
+            if os.path.exists(old_img):
+                try:
+                    os.unlink(old_img)
+                except OSError:
+                    pass
+
+    return raw_entry
+
+
+def evaluate_stored_audit(raw_entry: dict, mode_override: str = None) -> dict:
+    mode = normalize_mode(mode_override or raw_entry.get("mode") or "pve")
+    gf = get_guide()
+    mode_save = get_mode_save_bucket(mode)
+    evaluated = gf.build_box_audit(raw_entry, mode=mode, mode_save=mode_save)
+    evaluated["auditId"] = raw_entry.get("auditId")
+    evaluated["file"] = raw_entry.get("file")
+    evaluated["capturedAt"] = raw_entry.get("capturedAt")
+    evaluated["hasImage"] = bool(raw_entry.get("hasImage"))
+    evaluated["imageUrl"] = f"./api/audit/image/{raw_entry['auditId']}.jpg" if raw_entry.get("hasImage") else None
+    return evaluated
+
+
 def _multiset_jaccard(a: dict, b: dict) -> float:
     keys = set(a.keys()) | set(b.keys())
     if not keys:
@@ -312,7 +428,6 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
                         obj_map[str(idx_k)] = bval
                         changed = True
 
-        container_slot_id = None
         if parsed.get("hideout_levels"):
             h_prog = mode_bucket.setdefault("hideout", {"stations": {}, "items": {}})
             h_prog.setdefault("stations", {})
@@ -321,88 +436,8 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
                     h_prog["stations"][sid] = int(lv)
                     changed = True
 
-        c_scan = parsed.get("container_scan")
-        if isinstance(c_scan, dict) and isinstance(c_scan.get("matched_counts"), dict):
-            c_counts = {str(k): int(v) for k, v in c_scan["matched_counts"].items() if int(v) > 0}
-            c_name = str(c_scan.get("container_name") or "容器").strip()
-            c_grid = list(c_scan.get("grid_size") or [])
-            if c_counts:
-                snaps = mode_bucket.setdefault("containerSnapshots", [])
-                if not isinstance(snaps, list):
-                    snaps = []
-                    mode_bucket["containerSnapshots"] = snaps
-
-                prev_keys = set()
-                for sn in snaps:
-                    if isinstance(sn, dict) and isinstance(sn.get("counts"), dict):
-                        prev_keys.update(str(k) for k in sn["counts"].keys())
-
-                # Match against existing snapshots of the same container type by weighted Jaccard similarity
-                best_idx = None
-                best_sim = -1.0
-                for idx, sn in enumerate(snaps):
-                    if not isinstance(sn, dict):
-                        continue
-                    if sn.get("name") == c_name and (not c_grid or sn.get("gridSize") == c_grid):
-                        sim = _multiset_jaccard(sn.get("counts") or {}, c_counts)
-                        if sim > best_sim:
-                            best_sim = sim
-                            best_idx = idx
-
-                now_iso = datetime.now(timezone.utc).isoformat()
-                if best_idx is not None and best_sim >= 0.30:
-                    old_counts = snaps[best_idx].get("counts") or {}
-                    container_slot_id = snaps[best_idx].get("id") or f"{c_name}#{best_idx + 1}"
-                    if old_counts != c_counts:
-                        snaps[best_idx]["counts"] = c_counts
-                        snaps[best_idx]["updatedAt"] = now_iso
-                        changed = True
-                else:
-                    same_type_count = sum(1 for sn in snaps if isinstance(sn, dict) and sn.get("name") == c_name)
-                    container_slot_id = f"{c_name}#{same_type_count + 1}"
-                    snaps.append({
-                        "id": container_slot_id,
-                        "name": c_name,
-                        "gridSize": c_grid,
-                        "updatedAt": now_iso,
-                        "counts": c_counts,
-                    })
-                    changed = True
-
-                # Recompute total stash & hideout item counts across all active container snapshots
-                totals: dict = {}
-                for sn in snaps:
-                    if isinstance(sn, dict) and isinstance(sn.get("counts"), dict):
-                        for iid, cnt in sn["counts"].items():
-                            totals[str(iid)] = totals.get(str(iid), 0) + int(cnt)
-
-                stash_bucket = mode_bucket.setdefault("stash", {})
-                h_prog = mode_bucket.setdefault("hideout", {"stations": {}, "items": {}})
-                h_items = h_prog.setdefault("items", {})
-
-                hideout_item_ids = set()
-                try:
-                    if BASE_DIR not in sys.path:
-                        sys.path.append(BASE_DIR)
-                    from scripts.visual_matchers import get_visual_matcher
-                    hideout_item_ids = get_visual_matcher().hideout_item_ids
-                except Exception:
-                    pass
-
-                for iid in (prev_keys | set(totals.keys())):
-                    val = int(totals.get(iid, 0))
-                    if val > 0:
-                        if int(stash_bucket.get(iid) or 0) != val:
-                            stash_bucket[iid] = val
-                            changed = True
-                        if iid in hideout_item_ids and int(h_items.get(iid) or 0) != val:
-                            h_items[iid] = val
-                            changed = True
-                    else:
-                        if stash_bucket.pop(iid, None) is not None:
-                            changed = True
-                        if iid in hideout_item_ids and h_items.pop(iid, None) is not None:
-                            changed = True
+        # Option A: container screenshots are purely stateless Box Audits and NEVER mutate
+        # long-term stash / hideout.items counts, avoiding drift from frequent sorting & box swaps.
 
         if changed:
             save["version"] = "2.1"
@@ -414,7 +449,7 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
             save["stash"] = pve_bucket.get("stash", {})
             atomic_write_json(SYNC_FILE, save)
 
-    return {"mode": target_mode, "changed": changed, "containerSlot": container_slot_id, "meta": get_sync_meta()}
+    return {"mode": target_mode, "changed": changed, "meta": get_sync_meta()}
 
 
 class TarkovHandler(SimpleHTTPRequestHandler):
@@ -446,7 +481,9 @@ class TarkovHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Sync-Token, Authorization")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         clean_path = self.path.split("?", 1)[0]
-        if clean_path.startswith("/api/"):
+        if clean_path.startswith("/api/audit/image/") or clean_path.startswith("/api/item-icon/"):
+            self.send_header("Cache-Control", "public, max-age=86400")
+        elif clean_path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
         elif clean_path.startswith("/uploads/"):
             self.send_header("Cache-Control", "public, max-age=86400")
@@ -483,10 +520,17 @@ class TarkovHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        clean_path = self.path.split("?", 1)[0]
+        parsed_url = urllib.parse.urlparse(self.path)
+        clean_path = parsed_url.path
+        qs = urllib.parse.parse_qs(parsed_url.query)
 
         if clean_path == "/api/health":
             meta = get_sync_meta()
+            guide_status = None
+            try:
+                guide_status = get_guide().status()
+            except Exception:
+                guide_status = {"connected": False}
             self.send_json(200, {
                 "ok": True,
                 "ocr": not DISABLE_OCR,
@@ -494,7 +538,143 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 "hasSave": meta["hasSave"],
                 "updatedAt": meta["updatedAt"],
                 "bytes": meta["bytes"],
+                "guide": guide_status,
             })
+            return
+
+        if clean_path == "/api/guide/status":
+            try:
+                self.send_json(200, {"ok": True, **get_guide().status()})
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if clean_path == "/api/guide/enrichment":
+            try:
+                mode = normalize_mode((qs.get("mode") or ["pve"])[0])
+                gf = get_guide()
+                raw_ids = (qs.get("ids") or [""])[0].strip()
+                if raw_ids:
+                    item_ids = [x.strip() for x in raw_ids.split(",") if x.strip()]
+                else:
+                    col_path = os.path.join(PUBLIC_DIR, "data", "collection.json")
+                    with open(col_path, "r", encoding="utf-8") as f:
+                        item_ids = [it["id"] for it in json.load(f).get("items", []) if it.get("id")]
+                self.send_json(200, {
+                    "ok": True,
+                    "mode": mode,
+                    "guideMeta": gf.status(),
+                    "items": gf.build_collection_enrichment(item_ids, mode=mode),
+                })
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if clean_path.startswith("/api/guide/item/"):
+            item_id = clean_path[len("/api/guide/item/"):].strip("/")
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{6,64}", item_id):
+                self.send_json(400, {"ok": False, "error": "无效的物品 ID"})
+                return
+            try:
+                mode = normalize_mode((qs.get("mode") or ["pve"])[0])
+                gf = get_guide()
+                mode_save = get_mode_save_bucket(mode)
+                ev = gf.evaluate_item(item_id, mode=mode, mode_save=mode_save)
+                self.send_json(200, {"ok": True, "guideMeta": gf.status(), "item": ev})
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if clean_path == "/api/audit/list":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            try:
+                mode = normalize_mode((qs.get("mode") or ["pve"])[0])
+                req_id = (qs.get("id") or [""])[0].strip()
+                with audit_lock:
+                    entries = load_box_audits()
+                summaries = []
+                active_audit = None
+                for idx, e in enumerate(entries):
+                    if not isinstance(e, dict):
+                        continue
+                    ev = evaluate_stored_audit(e, mode_override=mode)
+                    summaries.append({
+                        "auditId": ev["auditId"],
+                        "file": ev["file"],
+                        "containerName": ev["containerName"],
+                        "gridSize": ev["gridSize"],
+                        "capturedAt": ev["capturedAt"],
+                        "hasImage": ev["hasImage"],
+                        "totals": ev["totals"],
+                    })
+                    if (req_id and ev["auditId"] == req_id) or (not req_id and idx == 0):
+                        active_audit = ev
+                self.send_json(200, {
+                    "ok": True,
+                    "mode": mode,
+                    "guideMeta": get_guide().status(),
+                    "audits": summaries,
+                    "active": active_audit,
+                })
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if clean_path.startswith("/api/audit/image/"):
+            fname = clean_path[len("/api/audit/image/"):].strip("/")
+            m_aid = re.fullmatch(r"([a-f0-9_-]{6,40})\.jpg", fname)
+            if not m_aid:
+                self.send_json(400, {"ok": False, "error": "无效的体检图 ID"})
+                return
+            img_path = os.path.join(AUDIT_IMAGES_DIR, f"{m_aid.group(1)}.jpg")
+            if not os.path.isfile(img_path):
+                self.send_json(404, {"ok": False, "error": "体检图已过期或不存在"})
+                return
+            with open(img_path, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if clean_path.startswith("/api/item-icon/"):
+            fname = clean_path[len("/api/item-icon/"):].strip("/")
+            m_id = re.fullmatch(r"([a-f0-9]{24})\.webp", fname)
+            if not m_id:
+                self.send_json(400, {"ok": False, "error": "无效的物品图标 ID"})
+                return
+            iid = m_id.group(1)
+            local_icon = os.path.join(PUBLIC_DIR, "uploads", "base", f"{iid}-base-image.webp")
+            if not os.path.isfile(local_icon):
+                with icon_fetch_lock:
+                    if not os.path.isfile(local_icon):
+                        try:
+                            os.makedirs(os.path.dirname(local_icon), exist_ok=True)
+                            req = urllib.request.Request(
+                                f"https://assets.tarkov.dev/{iid}-base-image.webp",
+                                headers={"User-Agent": "TarkovOffline/1.0"},
+                            )
+                            with urllib.request.urlopen(req, timeout=8) as r:
+                                raw_b = r.read()
+                            if raw_b and len(raw_b) < 512 * 1024:
+                                with open(local_icon, "wb") as out_f:
+                                    out_f.write(raw_b)
+                        except Exception:
+                            pass
+            if not os.path.isfile(local_icon):
+                self.send_json(404, {"ok": False, "error": "Icon not found"})
+                return
+            with open(local_icon, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/webp")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
             return
 
         if clean_path == "/api/watcher/status":
@@ -650,13 +830,23 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 img = Image.open(BytesIO(base64.b64decode(base64_image))).convert("RGB")
                 scanner = get_scanner()
 
-                # Run smart trader-task/hideout/mode parser
-                parsed = parse_screenshot(filename, scanner.ocr, scanner.tasks, scanner.hideout_stations, img_input=img)
+                # Run smart trader-task/hideout/container parser (with cropped grid JPEG for box audits)
+                parsed = parse_screenshot(
+                    filename, scanner.ocr, scanner.tasks, scanner.hideout_stations,
+                    img_input=img, include_crop=True,
+                )
 
-                # For non-trader/hideout/container free screenshots (e.g. item inspection), run generic OCR matcher
+                # For container screenshots, store a stateless Box Audit (Option A: never mutates long-term stash)
                 matched_items = []
+                audit_id = None
+                audit_totals = None
                 c_scan = parsed.get("container_scan")
+                eff_mode = normalize_mode(parsed.get("mode") or fallback_mode or "pve")
                 if parsed.get("screen_type") == "container" and isinstance(c_scan, dict):
+                    raw_audit = store_box_audit(c_scan, filename=filename, mode=eff_mode)
+                    ev_audit = evaluate_stored_audit(raw_audit, mode_override=eff_mode)
+                    audit_id = ev_audit["auditId"]
+                    audit_totals = ev_audit["totals"]
                     matched_items = c_scan.get("matched_named") or []
                 elif parsed.get("screen_type") not in ("trader_tasks", "skills", "story_tasks", "hideout"):
                     lines = scanner.recognize_image(img)
@@ -681,7 +871,8 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                     "objectiveProgress": parsed.get("objective_progress") or {},
                     "hideoutCount": len(parsed.get("hideout_levels") or {}),
                     "hideoutNamed": parsed.get("hideout_named") or {},
-                    "containerSlot": merge_info.get("containerSlot"),
+                    "auditId": audit_id,
+                    "auditTotals": audit_totals,
                     "containerName": (c_scan or {}).get("container_name") if isinstance(c_scan, dict) else None,
                     "containerTypes": len((c_scan or {}).get("matched_counts") or {}) if isinstance(c_scan, dict) else 0,
                     "containerPieces": sum((c_scan or {}).get("matched_counts", {}).values()) if isinstance(c_scan, dict) else 0,
@@ -706,6 +897,42 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 self.send_json(500, {"ok": False, "error": str(e)})
             return
 
+        # Stateless container screenshot Box Audit upload (from Web UI Ctrl+V / file picker)
+        if clean_path == "/api/audit/analyze":
+            if DISABLE_OCR:
+                self.send_json(503, {"ok": False, "error": "当前服务器未启用 OCR 识图功能"})
+                return
+            try:
+                from PIL import Image
+                if BASE_DIR not in sys.path:
+                    sys.path.append(BASE_DIR)
+                from scripts.scan_steam_screenshots import parse_screenshot
+
+                payload = self.read_json_body(MAX_IMAGE_BYTES)
+                filename = str(payload.get("filename") or "upload.png")
+                mode = normalize_mode(payload.get("mode") or "pve")
+                base64_image = str(payload.get("image") or "")
+                if "," in base64_image:
+                    base64_image = base64_image.split(",", 1)[1]
+
+                img = Image.open(BytesIO(base64.b64decode(base64_image))).convert("RGB")
+                scanner = get_scanner()
+                parsed = parse_screenshot(
+                    filename, scanner.ocr, scanner.tasks, scanner.hideout_stations,
+                    img_input=img, include_crop=True,
+                )
+                c_scan = parsed.get("container_scan")
+                if parsed.get("screen_type") != "container" or not isinstance(c_scan, dict):
+                    self.send_json(400, {"ok": False, "error": "未在截图中检测到打开的容器窗口（如幸运Scav垃圾箱 / 物品箱 / 医疗箱等）"})
+                    return
+                eff_mode = normalize_mode(parsed.get("mode") or mode)
+                raw_audit = store_box_audit(c_scan, filename=filename, mode=eff_mode)
+                ev_audit = evaluate_stored_audit(raw_audit, mode_override=eff_mode)
+                self.send_json(200, {"ok": True, "auditId": ev_audit["auditId"], "audit": ev_audit})
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
         # Single-image AI Scanner OCR & Content Matcher Endpoint (Ctrl+V / drag-drop)
         if clean_path == "/api/scanner/recognize":
             if DISABLE_OCR:
@@ -713,19 +940,56 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 return
             try:
                 from PIL import Image
+                if BASE_DIR not in sys.path:
+                    sys.path.append(BASE_DIR)
+                from scripts.scan_steam_screenshots import parse_screenshot
 
                 payload = self.read_json_body(MAX_IMAGE_BYTES)
+                mode = normalize_mode(payload.get("mode") or "pve")
                 base64_image = payload.get("image", "")
-
                 if "," in base64_image:
                     base64_image = base64_image.split(",", 1)[1]
 
                 image_bytes = base64.b64decode(base64_image)
-                img = Image.open(BytesIO(image_bytes))
-
+                img = Image.open(BytesIO(image_bytes)).convert("RGB")
                 scanner = get_scanner()
+
+                # Auto-detect container popup screenshots and return a full stateless Box Audit!
+                parsed = parse_screenshot(
+                    "clipboard.png", scanner.ocr, scanner.tasks, scanner.hideout_stations,
+                    img_input=img, include_crop=True,
+                )
+                c_scan = parsed.get("container_scan")
+                if parsed.get("screen_type") == "container" and isinstance(c_scan, dict):
+                    eff_mode = normalize_mode(parsed.get("mode") or mode)
+                    raw_audit = store_box_audit(c_scan, filename="clipboard.png", mode=eff_mode)
+                    ev_audit = evaluate_stored_audit(raw_audit, mode_override=eff_mode)
+                    self.send_json(200, {
+                        "code": 0,
+                        "data": {
+                            "screen_type": "container",
+                            "auditId": ev_audit["auditId"],
+                            "audit": ev_audit,
+                            "full_text": f"{ev_audit['containerName']} · 识别 {ev_audit['totals']['recognizedItems']} 件物品",
+                            "matched_items": [],
+                            "matched_tasks": [],
+                        },
+                    })
+                    return
+
                 lines = scanner.recognize_image(img)
                 matched = scanner.match_content(lines)
+                # Enrich matched items with live tarkov-guide pricing & barter/craft counts
+                try:
+                    gf = get_guide()
+                    ids = [it["id"] for it in matched.get("matched_items", []) if it.get("id")]
+                    enrich = gf.build_collection_enrichment(ids, mode=mode)
+                    for it in matched.get("matched_items", []):
+                        ex = enrich.get(it.get("id"))
+                        if ex:
+                            it["guide"] = ex
+                except Exception:
+                    pass
 
                 self.send_json(200, {"code": 0, "data": matched})
                 return

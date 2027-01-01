@@ -257,9 +257,84 @@
       <div id="hideout-materials-view" class="hideout-view-body" style="display:none;"></div>
     </section>
 
-    <!-- View 3: Collection (What to Keep / FIR Tracker) -->
+    <!-- View 3: Collection (Box Audit + What to Keep / FIR Tracker) -->
     <section id="view-collection" class="view-container">
-      <div class="col-view-container">
+      <div class="section-toolbar">
+        <div class="segmented" role="group" aria-label="留物与清仓视图">
+          <button type="button" class="seg-btn is-active" data-collection-subview="audit">箱子清仓体检</button>
+          <button type="button" class="seg-btn" data-collection-subview="list">必留与行情清单</button>
+        </div>
+
+        <span id="guide-foundation-pill" class="guide-pill">Guide 1.4 底座</span>
+      </div>
+
+      <!-- Subview A: Stateless Visual Container Box Audit (Option A) -->
+      <div id="collection-audit-view" class="audit-view-container">
+        <div class="audit-top-bar">
+          <div id="audit-history-tabs" class="audit-history-tabs"></div>
+          <div class="audit-top-actions">
+            <button type="button" id="audit-upload-btn" class="btn-primary">上传箱子截图</button>
+            <input type="file" id="audit-file-input" accept="image/*" style="display:none;">
+            <button type="button" id="audit-refresh-btn" class="btn-secondary">刷新行情</button>
+          </div>
+        </div>
+
+        <div id="audit-loading" class="audit-loading" style="display:none;">
+          <div class="scanner-spinner"></div>
+          <span>正在识别箱内物品并聚合 tarkov-guide 跳蚤/卖商/兑换/制造行情...</span>
+        </div>
+
+        <div id="audit-empty" class="audit-empty" style="display:none;">
+          <div class="audit-empty-title">暂无箱子清仓体检报告</div>
+          <div class="audit-empty-sub">在游戏里打开任意箱子（如幸运Scav垃圾箱 / 医疗箱 / 食物箱）按 F12，或直接 Ctrl+V 粘贴 / 点击上方「上传箱子截图」。仅当场体检出清仓建议，绝不污染长期任务与藏身处存档。</div>
+        </div>
+
+        <div id="audit-content" style="display:none;">
+          <div class="audit-stats-grid">
+            <div class="col-stat-box">
+              <div class="col-stat-title">直卖商人</div>
+              <div id="audit-stat-trader" class="col-stat-val is-emerald">0</div>
+            </div>
+            <div class="col-stat-box">
+              <div class="col-stat-title">留跳蚤高价</div>
+              <div id="audit-stat-flea" class="col-stat-val is-violet">0</div>
+            </div>
+            <div class="col-stat-box">
+              <div class="col-stat-title">超额可清</div>
+              <div id="audit-stat-excess" class="col-stat-val is-sand">0</div>
+            </div>
+            <div class="col-stat-box">
+              <div class="col-stat-title">必留 / Kappa</div>
+              <div id="audit-stat-keep" class="col-stat-val is-rose">0</div>
+            </div>
+          </div>
+
+          <div class="audit-filter-bar">
+            <div class="segmented" role="group" aria-label="清仓筛选">
+              <button type="button" class="seg-btn is-active" data-audit-filter="all">全部</button>
+              <button type="button" class="seg-btn" data-audit-filter="sell_trader">直卖商人</button>
+              <button type="button" class="seg-btn" data-audit-filter="sell_flea">留跳蚤</button>
+              <button type="button" class="seg-btn" data-audit-filter="excess">超额可清</button>
+              <button type="button" class="seg-btn" data-audit-filter="keep">必留</button>
+              <button type="button" class="seg-btn" data-audit-filter="channels">含兑换·制造</button>
+            </div>
+            <div id="audit-hover-info" class="audit-hover-info">悬停或点击任意格子查看详细价格与全部兑换/制造渠道</div>
+          </div>
+
+          <div class="audit-workspace">
+            <div class="audit-stage-card">
+              <div id="audit-stage-head" class="audit-stage-head"></div>
+              <div id="audit-grid-stage" class="audit-grid-stage"></div>
+            </div>
+            <div class="audit-list-pane">
+              <div id="audit-items-list" class="audit-items-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subview B: Dynamic Collection & Market List -->
+      <div id="collection-list-view" class="col-view-container" style="display:none;">
         <div class="col-stats-grid">
           <div class="col-stat-box">
             <div class="col-stat-title">必留物品</div>
@@ -274,7 +349,7 @@
             <div id="col-stat-missing" class="col-stat-val is-sand">--</div>
           </div>
           <div class="col-stat-box">
-            <div class="col-stat-title">已留存件数</div>
+            <div class="col-stat-title">手动已标记</div>
             <div id="col-stat-stash" class="col-stat-val is-emerald">0</div>
           </div>
           <div class="col-stat-box">
@@ -483,11 +558,31 @@
     </div>
   </div>
 
+  <!-- Native Modal Dialog: Global Item Channels & Pricing (tarkov-guide-e039) -->
+  <dialog id="item-detail-dialog" class="item-detail-dialog" closedby="any" aria-labelledby="item-detail-title">
+    <div class="item-detail-shell">
+      <div class="item-detail-head">
+        <div class="item-detail-head-left">
+          <div class="item-detail-thumb">
+            <img id="item-detail-icon" src="" alt="" onerror="this.src='./favicon.ico'">
+          </div>
+          <div class="item-detail-titles">
+            <h2 id="item-detail-title">物品详情</h2>
+            <div id="item-detail-sub" class="item-detail-sub"></div>
+          </div>
+        </div>
+        <button type="button" id="item-detail-close" class="drawer-close-btn" aria-label="关闭">&times;</button>
+      </div>
+      <div id="item-detail-body" class="item-detail-body"></div>
+    </div>
+  </dialog>
+
   <!-- Scripts in dependency order -->
   <script src="./js/mode-store.js"></script>
   <script src="./js/custom-select.js"></script>
   <script src="./js/task-viewer.js"></script>
   <script src="./js/hideout-viewer.js"></script>
+  <script src="./js/box-audit.js"></script>
   <script src="./js/collection-viewer.js"></script>
   <script src="./js/command-palette.js"></script>
   <script src="./js/scanner-controller.js"></script>

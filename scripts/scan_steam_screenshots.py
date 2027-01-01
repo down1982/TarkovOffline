@@ -469,6 +469,7 @@ def parse_screenshot(
     tasks: List[Dict[str, Any]],
     stations: List[Dict[str, Any]],
     img_input: Optional[Image.Image] = None,
+    include_crop: bool = False,
 ) -> Dict[str, Any]:
     img = (img_input if img_input is not None else Image.open(img_path)).convert("RGB")
     img_np = np.array(img)
@@ -732,7 +733,7 @@ def parse_screenshot(
     try:
         from scripts.visual_matchers import get_visual_matcher
         vm = get_visual_matcher()
-        c_res = vm.parse_container_screen(img_np, lines, ocr=ocr)
+        c_res = vm.parse_container_screen(img_np, lines, ocr=ocr, include_crop_jpeg=include_crop)
         if c_res and c_res.get("total_items", 0) > 0:
             info["screen_type"] = "container"
             info["container_scan"] = c_res

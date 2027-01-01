@@ -31,6 +31,7 @@
       matFilter: 'all'
     },
     collection: {
+      subview: 'audit',
       activeFilter: 'all'
     }
   };

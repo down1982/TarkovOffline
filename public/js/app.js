@@ -14,6 +14,9 @@
 
     const taskViewer = new window.TaskViewer();
     const hideoutViewer = new window.HideoutViewer();
+    const itemDetailModal = window.ItemDetailModalClass ? new window.ItemDetailModalClass() : null;
+    window.ItemDetailModal = itemDetailModal;
+    const boxAudit = window.BoxAuditController ? new window.BoxAuditController() : null;
     const collectionViewer = new window.CollectionViewer();
     const commandPalette = new window.CommandPalette();
     const scannerController = new window.ScannerController();
@@ -40,6 +43,7 @@
       hideoutViewer.loadProgress();
       hideoutViewer.render();
       collectionViewer.refresh();
+      if (boxAudit) boxAudit.loadList();
     }
 
     function exportBackupData() {
@@ -55,6 +59,7 @@
       hideoutViewer.loadProgress();
       hideoutViewer.render();
       collectionViewer.refresh();
+      if (boxAudit) boxAudit.loadList();
 
       window.dispatchEvent(new CustomEvent('tarkov:progress-changed', {
         detail: { module: 'backup', source: options.source || 'manual-import' }
@@ -90,6 +95,8 @@
       getGameMode: () => store.getActiveMode(),
       taskViewer,
       hideoutViewer,
+      boxAudit,
+      itemDetailModal,
       collectionViewer,
       commandPalette,
       scannerController,
