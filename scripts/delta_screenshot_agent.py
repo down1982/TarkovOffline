@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-SERVER_URL = os.environ.get("TARKOV_SERVER_URL", "http://100.126.197.41:8088").rstrip("/")
+SERVER_URL = os.environ.get("TARKOV_SERVER_URL", "https://mac-studio.tail88d1d7.ts.net/tarkov").rstrip("/")
 SYNC_TOKEN = os.environ.get("TARKOV_SYNC_TOKEN", "").strip()
 POLL_INTERVAL = float(os.environ.get("TARKOV_POLL_INTERVAL", "3.0"))
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
