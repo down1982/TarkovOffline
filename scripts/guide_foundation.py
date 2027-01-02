@@ -60,6 +60,9 @@ class GuideFoundation:
         self.tasks_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self.strict_prereqs: Dict[str, Dict[str, List[str]]] = {}
         self.trader_task_ids: Dict[str, Dict[str, set]] = {}
+        self.unlock_rules: Dict[str, Dict[str, Any]] = {}
+        self.unlock_rules_stats: Dict[str, Any] = {}
+        self._unlock_rules_mtime: float = -1.0
         self.hideout_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self.barters_by_input: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
         self.barters_by_output: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
@@ -86,10 +89,30 @@ class GuideFoundation:
             return False
 
         with self._lock:
+            self._ensure_unlock_rules_locked()
             if self._loaded_dir == gdir and self._manifest_mtime == mtime and self.items_by_id:
                 return True
             self._load_all_locked(gdir, mtime)
             return True
+
+    def _ensure_unlock_rules_locked(self) -> None:
+        rpath = os.path.join(BASE_DIR, "public", "data", "task_unlock_rules.json")
+        if not os.path.isfile(rpath):
+            return
+        try:
+            rmtime = os.path.getmtime(rpath)
+        except OSError:
+            return
+        if rmtime == self._unlock_rules_mtime and self.unlock_rules:
+            return
+        try:
+            with open(rpath, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            self.unlock_rules = raw.get("tasks") or {}
+            self.unlock_rules_stats = raw.get("stats") or {}
+            self._unlock_rules_mtime = rmtime
+        except Exception:
+            pass
 
     def _load_json(self, gdir: str, filename: str, default: Any) -> Any:
         p = os.path.join(gdir, filename)
@@ -164,6 +187,16 @@ class GuideFoundation:
                         strict_parents.append(pid)
                 if strict_parents:
                     sp_map[tid] = strict_parents
+            # Merge Wiki-patched strictPrereqs from task_unlock_rules.json when present
+            for tid, urec in (self.unlock_rules or {}).items():
+                if tid not in tmap:
+                    continue
+                extra = [str(p) for p in (urec.get("strictPrereqs") or []) if p]
+                if extra:
+                    cur = sp_map.setdefault(tid, [])
+                    for pid in extra:
+                        if pid not in cur:
+                            cur.append(pid)
             strict_prereqs[mode] = sp_map
             trader_task_ids[mode] = tr_map
 
@@ -332,6 +365,122 @@ class GuideFoundation:
         tr_map = self.trader_task_ids.get(m) or self.trader_task_ids.get("pve") or {}
         return set(tr_map.get((trader_name or "").strip()) or set())
 
+    def infer_reverse_completed(
+        self,
+        trader_name: str,
+        visible_task_ids: List[str],
+        known_completed_ids: List[str],
+        player_level: Optional[int],
+        trader_level: Optional[int],
+        trader_rep: Optional[float] = None,
+        mode: str = "pve",
+        player_faction: Optional[str] = None,
+    ) -> List[Dict[str, str]]:
+        """
+        Fixed-point reverse inference over Wiki-fused EFT 1.4 task_unlock_rules.json:
+        Given a COMPLETE uncompleted task list for `trader_name` (`show_completed_checked=False`,
+        `left_list_complete=True`), any strictly-deterministic task of `trader_name` whose ALL
+        unlock preconditions (player level, trader LL, trader rep, strictPrereqs, questPools)
+        are provably satisfied yet is ABSENT from `visible_task_ids` MUST already be completed.
+        """
+        self.ensure_loaded()
+        if not trader_name or player_level is None or trader_level is None or not self.unlock_rules:
+            return []
+        m = self._normalize_mode(mode)
+        tmap = self.tasks_by_id.get(m) or self.tasks_by_id.get("pve") or {}
+        visible = {str(x) for x in visible_task_ids if x}
+        known = {str(x) for x in known_completed_ids if x}
+        fac_norm = (player_faction or "").strip().upper()
+        inferred: List[Dict[str, str]] = []
+
+        # Candidate deterministic rules belonging to this trader and existing in this mode
+        cands = []
+        for tid, rule in self.unlock_rules.items():
+            if tid not in tmap:
+                continue
+            if rule.get("trader") != trader_name:
+                continue
+            if not rule.get("deterministic"):
+                continue
+            rfac = str(rule.get("faction") or "Any").upper()
+            if rfac != "ANY" and (not fac_norm or rfac != fac_norm):
+                continue
+            cands.append((tid, rule))
+
+        # Fixed-point iteration (unlocking one quest can satisfy downstream strictPrereqs or questPools)
+        for _ in range(16):
+            added_this_pass = False
+            for tid, rule in cands:
+                if tid in known or tid in visible:
+                    continue
+                if int(player_level) < int(rule.get("minLevel") or 0):
+                    continue
+                if int(trader_level) < int(rule.get("minTraderLL") or 0):
+                    continue
+
+                # Check all traderRequirements (same-trader level & rep)
+                tr_ok = True
+                for req in (rule.get("traderReqs") or []):
+                    if req.get("trader") != trader_name:
+                        tr_ok = False
+                        break
+                    rtype = req.get("type")
+                    op = req.get("op") or ">="
+                    val = float(req.get("value") or 0)
+                    if rtype == "level":
+                        cur_v = float(trader_level)
+                    elif rtype == "reputation":
+                        if trader_rep is None:
+                            tr_ok = False
+                            break
+                        cur_v = float(trader_rep)
+                    else:
+                        tr_ok = False
+                        break
+                    if op == ">=" and not (cur_v >= val - 1e-6):
+                        tr_ok = False
+                        break
+                    if op == "<=" and not (cur_v <= val + 1e-6):
+                        tr_ok = False
+                        break
+                    if op == "<" and not (cur_v < val - 1e-6):
+                        tr_ok = False
+                        break
+                    if op == ">" and not (cur_v > val + 1e-6):
+                        tr_ok = False
+                        break
+                if not tr_ok:
+                    continue
+
+                # Check all strictPrereqs are already in known completed set
+                sp = rule.get("strictPrereqs") or []
+                if any(str(pid) not in known for pid in sp):
+                    continue
+
+                # Check all questPools (N-of-M) are provably satisfied by known completed set
+                pools_ok = True
+                for pool in (rule.get("questPools") or []):
+                    need = int(pool.get("minCount") or 1)
+                    qset = pool.get("quests") or []
+                    have = sum(1 for qid in qset if str(qid) in known)
+                    if have < need:
+                        pools_ok = False
+                        break
+                if not pools_ok:
+                    continue
+
+                known.add(tid)
+                added_this_pass = True
+                inferred.append({
+                    "id": tid,
+                    "title": str((tmap.get(tid) or {}).get("name") or rule.get("name") or tid),
+                    "trader": trader_name,
+                })
+            if not added_this_pass:
+                break
+
+        return inferred
+
     def get_unlock_graph_summary(self, mode: str = "pve") -> Dict[str, Any]:
         """Return strict-complete prerequisite adjacency map for UI / diagnostic inspection."""
         self.ensure_loaded()
@@ -344,6 +493,9 @@ class GuideFoundation:
             "totalTasks": len(tmap),
             "tasksWithStrictPrereq": len(sp_map),
             "uniqueStrictPrereqNodes": len(prereq_nodes),
+            "unlockRulesLoaded": len(self.unlock_rules),
+            "deterministicRules": sum(1 for r in self.unlock_rules.values() if r.get("deterministic")),
+            "unlockRulesStats": self.unlock_rules_stats,
             "strictPrereqs": sp_map,
         }
 

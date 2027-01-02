@@ -105,6 +105,112 @@ def match_task_title(
     return None
 
 
+def detect_trader_attitude(
+    img_np: np.ndarray,
+    lines: List[Dict[str, Any]],
+    ocr: Any,
+    h: int,
+    w: int,
+) -> Tuple[Optional[int], Optional[float]]:
+    """
+    Extract current trader Loyalty Level (1..4) and reputation (e.g. 0.20, 0.90) from the
+    top-right '商人当前态度:' row. Reads the Roman numeral square badge immediately to the
+    right of '商人当前态度:' by cropping strictly inside the light-grey square border.
+    """
+    anchor = None
+    for l in lines:
+        x1, y1, x2, y2 = l["bounds"]
+        if y1 < h * 0.18 and x1 > w * 0.62 and ("商人当前态度" in l["text"] or "standing" in l["text"].lower()):
+            anchor = (x1, y1, x2, y2)
+            break
+    if not anchor:
+        return None, None
+
+    ax1, ay1, ax2, ay2 = anchor
+    ayc = (ay1 + ay2) * 0.5
+    bh = max(12.0, ay2 - ay1)
+
+    # 1. Reputation float on the same horizontal row (e.g. '0.20', '0.90', '1.45')
+    trader_rep: Optional[float] = None
+    for l in lines:
+        lx1, ly1, lx2, ly2 = l["bounds"]
+        lyc = (ly1 + ly2) * 0.5
+        if abs(lyc - ayc) <= bh * 0.9 and lx1 > ax2 and lx1 < w * 0.86:
+            rm = re.fullmatch(r"([+-]?\d+\.\d{1,2})", l["text"].strip())
+            if rm:
+                try:
+                    val = float(rm.group(1))
+                    if -2.0 <= val <= 10.0:
+                        trader_rep = val
+                        break
+                except ValueError:
+                    pass
+
+    # 2. Loyalty Level square badge immediately right of '商人当前态度:'
+    trader_ll: Optional[int] = None
+    try:
+        import cv2
+        rx1 = max(0, int(ax2 + bh * 0.12))
+        rx2 = min(w, int(ax2 + bh * 1.38))
+        ry1 = max(0, int(ay1 - bh * 0.18))
+        ry2 = min(h, int(ay2 + bh * 0.18))
+        if rx2 - rx1 >= 10 and ry2 - ry1 >= 10:
+            roi = img_np[ry1:ry2, rx1:rx2]
+            g = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
+            # Check for gold/yellow LL4 crown icon (R > 165, G > 130, B < 95)
+            r_ch = roi[:, :, 0].astype(float)
+            g_ch = roi[:, :, 1].astype(float)
+            b_ch = roi[:, :, 2].astype(float)
+            gold_ratio = float(((r_ch > 160) & (g_ch > 125) & (b_ch < 95) & ((r_ch - b_ch) > 60)).mean())
+            if gold_ratio > 0.08:
+                trader_ll = 4
+            else:
+                ys, xs = np.where(g > 110)
+                if ys.size >= 25:
+                    by1, by2 = int(ys.min()), int(ys.max())
+                    bx1, bx2 = int(xs.min()), int(xs.max())
+                    sh, sw = by2 - by1, bx2 - bx1
+                    if sh >= 10 and sw >= 10:
+                        # Clamp width to square so neighboring LVL icon cannot bleed in
+                        bx2 = min(bx2, bx1 + int(sh * 1.15))
+                        sw = bx2 - bx1
+                        iy1, iy2 = by1 + max(2, int(sh * 0.18)), by2 - max(2, int(sh * 0.18))
+                        ix1, ix2 = bx1 + max(2, int(sw * 0.15)), bx2 - max(2, int(sw * 0.15))
+                        if iy2 > iy1 and ix2 > ix1:
+                            inner = g[iy1:iy2, ix1:ix2]
+                            _, thr = cv2.threshold(inner, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                            pad = cv2.copyMakeBorder(
+                                cv2.cvtColor(thr, cv2.COLOR_GRAY2RGB),
+                                12, 12, 20, 20, cv2.BORDER_CONSTANT, value=(255, 255, 255),
+                            )
+                            pad2 = cv2.resize(pad, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                            txt = ""
+                            if hasattr(ocr, "recognize_crop"):
+                                txt, _ = ocr.recognize_crop(pad2)
+                            norm_r = (
+                                txt.strip()
+                                .replace("Ⅰ", "I").replace("Ⅱ", "II").replace("Ⅲ", "III").replace("Ⅳ", "IV")
+                                .replace("1", "I").replace("l", "I").replace("|", "I").upper()
+                            )
+                            roman_map = {"I": 1, "II": 2, "III": 3, "IV": 4}
+                            if norm_r in roman_map:
+                                trader_ll = roman_map[norm_r]
+                            else:
+                                # Fallback: count vertical dark strokes inside badge (I=1, II=2, III=3)
+                                dark = (thr == 0).astype(np.uint8)
+                                n_cc, _, stats_cc, _ = cv2.connectedComponentsWithStats(dark)
+                                valid = [
+                                    stats_cc[i] for i in range(1, n_cc)
+                                    if stats_cc[i, cv2.CC_STAT_AREA] >= max(5, inner.size * 0.02)
+                                ]
+                                if 1 <= len(valid) <= 3:
+                                    trader_ll = len(valid)
+    except Exception:
+        pass
+
+    return trader_ll, trader_rep
+
+
 def detect_checkbox_checked(img_np: np.ndarray, label_box: List[List[float]]) -> bool:
     """
     Check the small square checkbox immediately to the left of the OCR label '显示已完成'.
@@ -506,6 +612,8 @@ def parse_screenshot(
         "mode": None,
         "player_level": None,
         "trader": None,
+        "trader_level": None,
+        "trader_rep": None,
         "show_completed_checked": None,
         "show_locked_checked": None,
         "left_list_complete": False,
@@ -588,6 +696,7 @@ def parse_screenshot(
     is_task_screen = has_trader_task_markers
     if is_task_screen:
         info["screen_type"] = "trader_tasks"
+        info["trader_level"], info["trader_rep"] = detect_trader_attitude(img_np, lines, ocr, h, w)
 
         # Detect '显示已完成' & '显示未解锁' checkbox states
         for l in lines:

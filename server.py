@@ -391,6 +391,7 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
 
         auto_prereq_titles = []
         auto_diff_titles = []
+        auto_reverse_titles = []
 
         for t in parsed.get("completed_tasks") or []:
             tid = str(t["id"])
@@ -451,6 +452,33 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
                             t_prog["completed"][active_tid] = True
                             auto_diff_titles.append((tmap.get(active_tid) or {}).get("name") or active_tid)
                         changed = True
+
+                # Rule 3: Wiki-fused fixed-point reverse inference (when player_level & trader_level are
+                # known from the screenshot and the trader's full uncompleted list is visible, any
+                # strictly-deterministic task whose ALL unlock preconditions are provably satisfied
+                # yet is absent from the visible list MUST already be completed).
+                p_lvl = parsed.get("player_level")
+                t_ll = parsed.get("trader_level")
+                t_rep = parsed.get("trader_rep")
+                if p_lvl is not None and t_ll is not None:
+                    rev_list = gf.infer_reverse_completed(
+                        trader_name=trader_name,
+                        visible_task_ids=list(visible_ids),
+                        known_completed_ids=list(t_prog["completed"].keys()),
+                        player_level=int(p_lvl),
+                        trader_level=int(t_ll),
+                        trader_rep=t_rep,
+                        mode=target_mode,
+                        player_faction=t_prog.get("faction") if t_prog.get("faction") not in (None, "all") else None,
+                    )
+                    for r_item in rev_list:
+                        rid = str(r_item["id"])
+                        if not t_prog["completed"].get(rid):
+                            t_prog["completed"][rid] = True
+                            auto_reverse_titles.append(r_item.get("title") or rid)
+                            changed = True
+                        if t_prog["active"].pop(rid, None) is not None:
+                            changed = True
         except Exception:
             pass
 
@@ -505,7 +533,8 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
         "meta": get_sync_meta(),
         "inferredPrereqCount": len(auto_prereq_titles),
         "inferredDiffCount": len(auto_diff_titles),
-        "inferredCompletedTitles": (auto_prereq_titles + auto_diff_titles)[:12],
+        "inferredReverseCount": len(auto_reverse_titles),
+        "inferredCompletedTitles": (auto_prereq_titles + auto_diff_titles + auto_reverse_titles)[:16],
     }
 
 
@@ -939,6 +968,8 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                     "screenType": parsed.get("screen_type"),
                     "mode": merge_info["mode"],
                     "trader": parsed.get("trader"),
+                    "traderLevel": parsed.get("trader_level"),
+                    "traderRep": parsed.get("trader_rep"),
                     "playerLevel": parsed.get("player_level"),
                     "showCompletedChecked": parsed.get("show_completed_checked"),
                     "showLockedChecked": parsed.get("show_locked_checked"),
@@ -947,6 +978,7 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                     "completedCount": len(parsed.get("completed_tasks") or []),
                     "inferredPrereqCount": merge_info.get("inferredPrereqCount", 0),
                     "inferredDiffCount": merge_info.get("inferredDiffCount", 0),
+                    "inferredReverseCount": merge_info.get("inferredReverseCount", 0),
                     "inferredCompletedTitles": merge_info.get("inferredCompletedTitles") or [],
                     "activeTitles": [t["title"] for t in (parsed.get("active_tasks") or [])[:8]],
                     "completedTitles": [t["title"] for t in (parsed.get("completed_tasks") or [])[:8]],
@@ -1170,6 +1202,43 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 stype = parsed.get("screen_type") or "unknown"
                 if stype == "container" and grid_size and grid_size[0] < 10:
                     stype = "partial_grid"
+
+                # Preview Wiki-fused fixed-point reverse inference on read-only parse-screenshot
+                rev_preview = []
+                if (
+                    stype == "trader_tasks"
+                    and parsed.get("show_completed_checked") is False
+                    and parsed.get("left_list_complete") is True
+                    and parsed.get("trader")
+                    and parsed.get("player_level") is not None
+                    and parsed.get("trader_level") is not None
+                ):
+                    try:
+                        gf_rev = get_guide()
+                        msave_rev = get_mode_save_bucket(eff_mode)
+                        known_done = list(((msave_rev.get("tasks") or {}).get("completed") or {}).keys())
+                        known_done += [str(t["id"]) for t in (parsed.get("completed_tasks") or [])]
+                        known_done += [str(t["id"]) for t in (parsed.get("inferred_completed_tasks") or [])]
+                        vis_ids = (
+                            [str(t["id"]) for t in (parsed.get("completed_tasks") or [])]
+                            + [str(t["id"]) for t in (parsed.get("active_tasks") or [])]
+                            + [str(t["id"]) for t in (parsed.get("available_tasks") or [])]
+                        )
+                        rev_preview = [
+                            x["title"]
+                            for x in gf_rev.infer_reverse_completed(
+                                trader_name=parsed["trader"],
+                                visible_task_ids=vis_ids,
+                                known_completed_ids=known_done,
+                                player_level=int(parsed["player_level"]),
+                                trader_level=int(parsed["trader_level"]),
+                                trader_rep=parsed.get("trader_rep"),
+                                mode=eff_mode,
+                            )
+                        ]
+                    except Exception:
+                        rev_preview = []
+
                 self.send_json(200, {
                     "ok": True,
                     "elapsedMs": int(round((time.perf_counter() - t_start) * 1000)),
@@ -1188,10 +1257,14 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                     "unknownSlots": unknown_slots,
                     "tasks": {
                         "trader": parsed.get("trader"),
+                        "traderLevel": parsed.get("trader_level"),
+                        "traderRep": parsed.get("trader_rep"),
+                        "playerLevel": parsed.get("player_level"),
                         "active": [t["title"] for t in (parsed.get("active_tasks") or [])],
                         "completed": [t["title"] for t in (parsed.get("completed_tasks") or [])],
                         "available": [t["title"] for t in (parsed.get("available_tasks") or [])],
                         "inferredCompleted": [t["title"] for t in (parsed.get("inferred_completed_tasks") or [])],
+                        "inferredReverseCompleted": rev_preview,
                         "objectiveProgress": parsed.get("objective_progress") or {},
                         "showCompletedChecked": parsed.get("show_completed_checked"),
                         "showLockedChecked": parsed.get("show_locked_checked"),
