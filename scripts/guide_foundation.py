@@ -99,6 +99,8 @@ class GuideFoundation:
     def _load_all_locked(self, gdir: str, mtime: float) -> None:
         manifest = self._load_json(gdir, "manifest.json", {})
         items_raw = self._load_json(gdir, "items.json", {})
+        mods_raw = self._load_json(gdir, "mods.json", {})
+        ammo_raw = self._load_json(gdir, "ammo.json", {})
         barters_raw = self._load_json(gdir, "barters.json", {})
         crafts_raw = self._load_json(gdir, "crafts.json", {})
         tasks_raw = self._load_json(gdir, "tasks.json", {})
@@ -114,9 +116,21 @@ class GuideFoundation:
         crafts_by_output: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
 
         for mode in VALID_MODES:
-            mlist = items_raw.get(mode) or []
+            mlist = []
+            imap: Dict[str, Dict[str, Any]] = {}
+            for kind, raw in (("item", items_raw), ("mod", mods_raw), ("ammo", ammo_raw)):
+                for it in (raw.get(mode) or []):
+                    if not isinstance(it, dict) or not it.get("id"):
+                        continue
+                    iid = str(it["id"])
+                    if iid in imap:
+                        continue  # items.json takes priority on ID collision
+                    merged = dict(it)
+                    merged["id"] = iid
+                    merged["_kind"] = kind
+                    mlist.append(merged)
+                    imap[iid] = merged
             items_list[mode] = mlist
-            imap = {str(it["id"]): it for it in mlist if isinstance(it, dict) and it.get("id")}
             items_by_id[mode] = imap
 
             tmap = {
@@ -279,6 +293,9 @@ class GuideFoundation:
         slots = max(1, int((item or {}).get("slots") or fallback_slots or 1))
         name = (item or {}).get("name") or fallback_name or item_id
         short = (item or {}).get("short") or ""
+        short_en = (item or {}).get("shortEn") or ""
+        sub = (item or {}).get("sub") or ""
+        kind = (item or {}).get("_kind") or "item"
         cat = (item or {}).get("cat") or ""
         no_flea = bool((item or {}).get("noFlea"))
         flea_raw = (item or {}).get("flea")
@@ -438,10 +455,13 @@ class GuideFoundation:
         barter_outputs = (self.barters_by_output.get(m) or {}).get(item_id) or []
         craft_outputs = (self.crafts_by_output.get(m) or {}).get(item_id) or []
 
-        return {
+        result = {
             "id": item_id,
             "name": name,
             "short": short,
+            "shortEn": short_en,
+            "sub": sub,
+            "kind": kind,
             "cat": cat,
             "icon": f"./api/item-icon/{item_id}.webp",
             "mode": m,
@@ -449,6 +469,9 @@ class GuideFoundation:
             "userMarkedDone": user_marked_done,
             "pricing": {
                 "flea": flea,
+                "fleaLow": (item or {}).get("fleaLow"),
+                "fleaLvl": (item or {}).get("fleaLvl"),
+                "base": (item or {}).get("base"),
                 "fleaPerSlot": flea_per_slot,
                 "noFlea": no_flea,
                 "trader": {"name": trader_name, "price": trader_price} if (trader_name and trader_price) else None,
@@ -474,6 +497,7 @@ class GuideFoundation:
                 "tasks": task_uses,
                 "hideout": hideout_uses,
                 "keys": key_uses,
+                "buys": (item or {}).get("buys") or [],
                 "barters": barters[:12],
                 "bartersTotal": len(barters),
                 "crafts": crafts[:12],
@@ -482,6 +506,13 @@ class GuideFoundation:
                 "craftOutputs": craft_outputs[:6],
             },
         }
+        if kind == "mod":
+            result["modStats"] = {
+                "recoil": (item or {}).get("recoil"),
+                "ergo": (item or {}).get("ergo"),
+                "weight": (item or {}).get("w"),
+            }
+        return result
 
     def build_box_audit(
         self,

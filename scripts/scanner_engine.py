@@ -9,14 +9,14 @@ import difflib
 from typing import Dict, Any, List, Optional
 import numpy as np
 from PIL import Image
-from rapidocr_onnxruntime import RapidOCR
+from scripts.ocr_engine import get_ocr_engine
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "public", "data")
 
 class TarkovScannerEngine:
     def __init__(self):
-        self.ocr = RapidOCR()
+        self.ocr = get_ocr_engine()
         self.tasks = []
         self.hideout_stations = []
         self.collection_items = []
@@ -60,11 +60,11 @@ class TarkovScannerEngine:
         res, _ = self.ocr(img_np)
         lines = []
         if res:
-            for item in res:
+            for box, txt, score in res:
                 lines.append({
-                    "box": item[0],
-                    "text": item[1].strip(),
-                    "score": float(item[2])
+                    "box": box,
+                    "text": str(txt).strip(),
+                    "score": float(score)
                 })
         return lines
 

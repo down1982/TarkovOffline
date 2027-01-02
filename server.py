@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+from typing import Any, Dict, List
 
 PORT = int(os.environ.get("TARKOV_PORT", "8080"))
 BIND = os.environ.get("TARKOV_BIND", "")
@@ -531,9 +532,21 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                 guide_status = get_guide().status()
             except Exception:
                 guide_status = {"connected": False}
+            ocr_engine = None
+            if not DISABLE_OCR:
+                try:
+                    ocr_engine = get_scanner().ocr.name
+                except Exception:
+                    ocr_engine = None
+            try:
+                catalog_count = len(get_guide().get_mode_items("pve"))
+            except Exception:
+                catalog_count = 0
             self.send_json(200, {
                 "ok": True,
                 "ocr": not DISABLE_OCR,
+                "ocrEngine": ocr_engine,
+                "catalogCount": catalog_count,
                 "authRequired": bool(SYNC_TOKEN),
                 "hasSave": meta["hasSave"],
                 "updatedAt": meta["updatedAt"],
@@ -996,6 +1009,126 @@ class TarkovHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self.send_json(500, {"code": 1, "error": str(e)})
                 return
+
+        # Stateless standard JSON screenshot parser for TRAE / DeepSeek & DAVIS AR HUD
+        if clean_path == "/api/parse-screenshot":
+            if not check_sync_auth(self.headers):
+                self.send_json(401, {"ok": False, "error": "同步令牌无效或未填写"})
+                return
+            if DISABLE_OCR:
+                self.send_json(503, {"ok": False, "error": "当前服务器未启用 OCR 识图功能"})
+                return
+            t_start = time.perf_counter()
+            try:
+                from PIL import Image
+                if BASE_DIR not in sys.path:
+                    sys.path.append(BASE_DIR)
+                from scripts.scan_steam_screenshots import parse_screenshot
+
+                payload = self.read_json_body(MAX_IMAGE_BYTES)
+                filename = str(payload.get("filename") or "screenshot.jpg")
+                mode = normalize_mode(payload.get("mode") or "pve")
+                lang = str(payload.get("lang") or "").strip().lower()
+                allow_partial = bool(payload.get("allowPartialGrid", False))
+                b64 = str(payload.get("image") or "")
+                if "," in b64:
+                    b64 = b64.split(",", 1)[1]
+                img = Image.open(BytesIO(base64.b64decode(b64))).convert("RGB")
+                scanner = get_scanner()
+                parsed = parse_screenshot(
+                    filename, scanner.ocr, scanner.tasks, scanner.hideout_stations,
+                    img_input=img, include_crop=False,
+                    allow_partial_grid=allow_partial, lang=lang,
+                )
+                c_scan = parsed.get("container_scan") or {}
+                raw_slots = c_scan.get("slots") or []
+                grid_size = c_scan.get("grid_size") or []
+                eff_mode = normalize_mode(parsed.get("mode") or mode)
+
+                groups: Dict[str, List[List[int]]] = {}
+                item_counts: Dict[str, int] = {}
+                unknown_slots: List[Dict[str, Any]] = []
+                for s in raw_slots:
+                    iid = s.get("itemId")
+                    if not iid:
+                        unknown_slots.append({"c": s.get("c"), "r": s.get("r"), "label": s.get("label") or ""})
+                    else:
+                        c0, r0 = int(s.get("c") or 0), int(s.get("r") or 0)
+                        wc, hc = int(s.get("wc") or 1), int(s.get("hc") or 1)
+                        item_counts[iid] = item_counts.get(iid, 0) + 1
+                        groups.setdefault(iid, []).extend(
+                            [c0 + dx, r0 + dy] for dy in range(hc) for dx in range(wc)
+                        )
+
+                items_out: List[Dict[str, Any]] = []
+                if groups:
+                    gf = get_guide()
+                    mode_save = get_mode_save_bucket(eff_mode)
+                    for iid, positions in groups.items():
+                        ev = gf.evaluate_item(iid, mode=eff_mode, mode_save=mode_save)
+                        pr = ev["pricing"]
+                        ch = ev["channels"]
+                        needs = ev["needs"]
+                        verdict = (
+                            ("keep_kappa" if needs["remainingCollector"] > 0 else "keep_need")
+                            if needs["remainingTotal"] > 0
+                            else ("sell_flea" if pr["sellChannel"] == "flea" else "sell_trader")
+                        )
+                        items_out.append({
+                            "id": iid,
+                            "name": ev["name"],
+                            "short": ev["short"],
+                            "shortEn": ev["shortEn"],
+                            "kind": ev["kind"],
+                            "sub": ev["sub"],
+                            "slots": ev["slots"],
+                            "count": item_counts.get(iid, 1),
+                            "positions": positions,
+                            "flea": pr["flea"],
+                            "fleaLow": pr["fleaLow"],
+                            "fleaLvl": pr["fleaLvl"],
+                            "noFlea": pr["noFlea"],
+                            "base": pr["base"],
+                            "trader": pr["trader"],
+                            "buys": ch["buys"],
+                            "bartersTotal": ch["bartersTotal"],
+                            "craftsTotal": ch["craftsTotal"],
+                            "verdict": verdict,
+                            "sellChannel": pr["sellChannel"],
+                            "reason": pr["sellNote"],
+                        })
+
+                stype = parsed.get("screen_type") or "unknown"
+                if stype == "container" and grid_size and grid_size[0] < 10:
+                    stype = "partial_grid"
+                self.send_json(200, {
+                    "ok": True,
+                    "elapsedMs": int(round((time.perf_counter() - t_start) * 1000)),
+                    "engine": scanner.ocr.name,
+                    "screenType": stype,
+                    "version": parsed.get("version"),
+                    "mode": parsed.get("mode"),
+                    "containerName": c_scan.get("container_name"),
+                    "gridSize": grid_size or None,
+                    "totals": {
+                        "slots": len(raw_slots),
+                        "recognized": len(raw_slots) - len(unknown_slots),
+                        "unknown": len(unknown_slots),
+                    },
+                    "items": items_out,
+                    "unknownSlots": unknown_slots,
+                    "tasks": {
+                        "trader": parsed.get("trader"),
+                        "active": [t["title"] for t in (parsed.get("active_tasks") or [])],
+                        "completed": [t["title"] for t in (parsed.get("completed_tasks") or [])],
+                        "objectiveProgress": parsed.get("objective_progress") or {},
+                        "showCompletedChecked": parsed.get("show_completed_checked"),
+                    },
+                    "hideoutLevels": parsed.get("hideout_levels") or {},
+                })
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
 
         self.send_json(404, {"ok": False, "error": "Not found"})
 

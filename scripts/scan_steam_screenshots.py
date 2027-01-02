@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image
-from rapidocr_onnxruntime import RapidOCR
+from scripts.ocr_engine import get_ocr_engine
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "public", "data")
@@ -465,26 +465,38 @@ def extract_per_objective_progress(
 
 def parse_screenshot(
     img_path: str,
-    ocr: RapidOCR,
+    ocr: Any,
     tasks: List[Dict[str, Any]],
     stations: List[Dict[str, Any]],
     img_input: Optional[Image.Image] = None,
     include_crop: bool = False,
+    allow_partial_grid: bool = False,
+    lang: str = "",
 ) -> Dict[str, Any]:
     img = (img_input if img_input is not None else Image.open(img_path)).convert("RGB")
     img_np = np.array(img)
     h, w = img_np.shape[:2]
 
-    res, _ = ocr(img_np)
-    lines = []
-    if res:
-        for box, txt, score in res:
-            lines.append({
-                "box": box,
-                "bounds": box_bounds(box),
-                "text": txt.strip(),
-                "score": float(score),
-            })
+    # Pure grid crops (01/02/04) skip full-frame DBNet: grid direct 1x rec handles labels.
+    direct_grid = False
+    try:
+        from scripts.visual_matchers import get_visual_matcher
+        vm = get_visual_matcher()
+        direct_grid = vm.has_direct_grid(img_np, allow_partial_grid=allow_partial_grid)
+    except Exception:
+        vm = None
+
+    lines: List[Dict[str, Any]] = []
+    if not direct_grid:
+        res, _ = ocr(img_np, lang=lang) if lang else ocr(img_np)
+        if res:
+            for box, txt, score in res:
+                lines.append({
+                    "box": box,
+                    "bounds": box_bounds(box),
+                    "text": str(txt).strip(),
+                    "score": float(score),
+                })
 
     full_text = "\n".join(l["text"] for l in lines)
     info: Dict[str, Any] = {
@@ -504,18 +516,27 @@ def parse_screenshot(
         "hideout_levels": {},
     }
 
-    # 1. Extract version & mode (bottom-left: supports "1.4.0.1.49629 | PvP S", "PvPS", "PvE", "PvP")
-    ver_m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)+)\s*\|?\s*(PvP\s*S|PvE|PvP)", full_text, re.IGNORECASE)
-    if ver_m:
-        info["version"] = ver_m.group(1)
-        info["mode"] = re.sub(r"\s+", "", ver_m.group(2)).lower()
-    else:
-        for l in lines:
-            x1, y1, _, _ = l["bounds"]
-            if y1 > h * 0.88 and x1 < w * 0.30:
-                m2 = re.search(r"(PvP\s*S|PvE|PvP)", l["text"], re.IGNORECASE)
-                if m2:
-                    info["mode"] = re.sub(r"\s+", "", m2.group(1)).lower()
+    # 1. Extract version & mode: prefer 6.5ms split-ROI pure rec (8/8 zero misjudgment on 05/06/07)
+    wm = {"version": None, "mode": None}
+    if hasattr(ocr, "recognize_watermark_roi"):
+        try:
+            wm = ocr.recognize_watermark_roi(img_np) or wm
+        except Exception:
+            pass
+    info["version"] = wm.get("version")
+    info["mode"] = wm.get("mode")
+    if not info["version"] or not info["mode"]:
+        ver_m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)+)\s*\|?\s*(PvP\s*S|PvE|PvP)", full_text, re.IGNORECASE)
+        if ver_m:
+            info["version"] = info["version"] or ver_m.group(1)
+            info["mode"] = info["mode"] or re.sub(r"\s+", "", ver_m.group(2)).lower()
+        if not info["mode"]:
+            for l in lines:
+                x1, y1, _, _ = l["bounds"]
+                if y1 > h * 0.88 and x1 < w * 0.30:
+                    m2 = re.search(r"(PvP\s*S|PvE|PvP)", l["text"], re.IGNORECASE)
+                    if m2:
+                        info["mode"] = re.sub(r"\s+", "", m2.group(1)).lower()
 
     # 2. Extract player level (top-right PMC level badge or '商人当前态度' row, NOT '下一信任度等级')
     for l in lines:
@@ -729,13 +750,17 @@ def parse_screenshot(
                             info["hideout_levels"][st["id"]] = int(lm.group(1))
         return info
 
-    # 5. Container popup window (Lucky Scav Junkbox, Item Case, Meds Case, etc.)
+    # 5. Container popup window / pure grid crop / frameless partial grid
     try:
-        from scripts.visual_matchers import get_visual_matcher
-        vm = get_visual_matcher()
-        c_res = vm.parse_container_screen(img_np, lines, ocr=ocr, include_crop_jpeg=include_crop)
+        if vm is None:
+            from scripts.visual_matchers import get_visual_matcher
+            vm = get_visual_matcher()
+        c_res = vm.parse_container_screen(
+            img_np, lines, ocr=ocr, include_crop_jpeg=include_crop,
+            allow_partial_grid=allow_partial_grid,
+        )
         if c_res and c_res.get("total_items", 0) > 0:
-            info["screen_type"] = "container"
+            info["screen_type"] = "container" if (c_res.get("grid_size") or [0, 0])[0] >= 10 else "partial_grid"
             info["container_scan"] = c_res
             return info
     except Exception:

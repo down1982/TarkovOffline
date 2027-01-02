@@ -8,9 +8,12 @@ tarkov-guide-e039 catalog metadata:
      full 575+ barter/food/meds/task RGBA template matching, and official zh shortName fusion.
 """
 
+import difflib
 import json
 import os
 import re
+import threading
+import urllib.request
 from io import BytesIO
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -86,6 +89,23 @@ def _build_vec(rgb_arr: np.ndarray, mask: np.ndarray) -> Tuple[np.ndarray, np.nd
     return vn, v
 
 
+def _lab_color_descriptor(rgb_arr: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """27-dim 3x3 Lab color descriptor (C3b validated for black vs FDE disambiguation)."""
+    lab = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2LAB).astype(np.float32)
+    feats: List[float] = []
+    gh, gw = lab.shape[:2]
+    for gy in range(3):
+        for gx in range(3):
+            y0, y1 = gy * gh // 3, (gy + 1) * gh // 3
+            x0, x1 = gx * gw // 3, (gx + 1) * gw // 3
+            m = mask[y0:y1, x0:x1]
+            if m.sum() < 5:
+                feats.extend([0.0, 128.0, 128.0])
+            else:
+                feats.extend(lab[y0:y1, x0:x1][m].mean(axis=0))
+    return np.array(feats, dtype=np.float32)
+
+
 class VisualMatcher:
     """Preloaded OpenCV/NumPy templates for Hideout badges and full-catalog Container items."""
 
@@ -108,6 +128,7 @@ class VisualMatcher:
         self.template_ids: Set[str] = set()
         self.masks_by_size: Dict[Tuple[int, int], np.ndarray] = {}
         self.item_buckets: Dict[Tuple[int, int], Dict[str, Any]] = {}
+        self._icon_lock = threading.RLock()
 
         self._load_hideout_assets()
         self._load_container_assets()
@@ -149,7 +170,7 @@ class VisualMatcher:
             with open(meta_path, "r", encoding="utf-8") as f:
                 self.grid_meta = json.load(f)
 
-        # Merge tarkov-guide-e039 catalog items (1,568 items) + collection.json (302 items)
+        # Merge full tarkov-guide-e039 catalog (items + mods + ammo = 4,188) + collection.json
         guide_items: Dict[str, Dict[str, Any]] = {}
         try:
             from scripts.guide_foundation import get_guide_foundation
@@ -161,12 +182,17 @@ class VisualMatcher:
         # Unified catalog: guide items take precedence for fresh names/shortNames, supplemented by collection & grid_meta
         for iid, git in guide_items.items():
             gm = self.grid_meta.get(iid, {})
+            slots = int(git.get("slots") or 1)
+            w = int(gm.get("w") or (slots if git.get("_kind") == "mod" and slots <= 2 else 1))
+            h = int(gm.get("h") or 1)
             self.catalog_by_id[iid] = {
                 "id": iid,
                 "name": git.get("name") or gm.get("n") or iid,
                 "short": git.get("short") or gm.get("s") or "",
-                "w": int(gm.get("w") or 1),
-                "h": int(gm.get("h") or 1),
+                "shortEn": git.get("shortEn") or "",
+                "kind": git.get("_kind") or "item",
+                "w": w,
+                "h": h,
                 "bg": gm.get("bg") or "",
                 "cat": git.get("cat") or "",
             }
@@ -183,7 +209,7 @@ class VisualMatcher:
                     "cat": "barter",
                 }
 
-        # Index shortName -> [item_id] by grid size for ALL catalog items AND global EFT shortNames
+        # Index zh short + en shortEn -> [item_id] by grid size for ALL 4,188 catalog items
         for iid, gm in self.grid_meta.items():
             ns = norm_label(gm.get("s", ""))
             if not ns:
@@ -194,13 +220,16 @@ class VisualMatcher:
                 self.all_short_by_size.setdefault(sz, set()).add(ns)
 
         for iid, cat_it in self.catalog_by_id.items():
-            ns = norm_label(cat_it.get("short", ""))
-            if not ns:
-                continue
             w, h = int(cat_it["w"]), int(cat_it["h"])
             sizes = {(w, h)} | ({(h, w)} if w != h else set())
-            for sz in sizes:
-                self.short_to_ids_by_size.setdefault(sz, {}).setdefault(ns, []).append(iid)
+            for key in ("short", "shortEn"):
+                ns = norm_label(cat_it.get(key, ""))
+                if not ns:
+                    continue
+                for sz in sizes:
+                    bucket = self.short_to_ids_by_size.setdefault(sz, {})
+                    if iid not in bucket.setdefault(ns, []):
+                        bucket[ns].append(iid)
 
         # Load ALL local base-image.webp templates (575+ icons covering barter, food, meds, and collection items!)
         base_dir = os.path.join(self.public_dir, "uploads", "base")
@@ -263,18 +292,83 @@ class VisualMatcher:
         for sz, entries in tmp_buckets.items():
             m = _slot_mask(*sz)
             self.masks_by_size[sz] = m
-            t_norm, t_raw, meta = [], [], []
+            t_norm, t_raw, t_lab, meta = [], [], [], []
             for iid, name, sname, rot, img_s in entries:
                 vn, vr = _build_vec(img_s, m)
                 t_norm.append(vn)
                 t_raw.append(vr)
+                t_lab.append(_lab_color_descriptor(img_s, m))
                 meta.append((iid, name, sname, rot))
             self.item_buckets[sz] = {
                 "meta": meta,
                 "T_norm": np.stack(t_norm, axis=0),
                 "T_raw": np.stack(t_raw, axis=0),
+                "T_lab": np.stack(t_lab, axis=0),
             }
         self.template_ids = seen_tpl_ids
+
+    def _ensure_icon(self, iid: str, wc: int = 1, hc: int = 1) -> bool:
+        """Fetch a missing RGBA icon on demand (<=4s) and hot-register its template vectors."""
+        target = os.path.join(self.public_dir, "uploads", "base", f"{iid}-base-image.webp")
+        with self._icon_lock:
+            if iid in self.template_ids:
+                return True
+            if not os.path.isfile(target):
+                try:
+                    req = urllib.request.Request(
+                        f"https://assets.tarkov.dev/{iid}-base-image.webp",
+                        headers={"User-Agent": "TarkovOffline/1.0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=4) as r:
+                        raw_b = r.read()
+                    if not raw_b or len(raw_b) > 512 * 1024:
+                        return False
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(target, "wb") as f:
+                        f.write(raw_b)
+                except Exception:
+                    return False
+            try:
+                im = Image.open(target)
+                tw, th = im.size
+                cat_it = self.catalog_by_id.get(iid)
+                if not cat_it:
+                    return False
+                # Backfill exact grid footprint from icon pixels when grid_meta lacked it
+                if iid not in self.grid_meta and tw >= 60 and th >= 60:
+                    pw = max(1, int(round((tw - 1) / 63.0)))
+                    ph = max(1, int(round((th - 1) / 63.0)))
+                    cat_it["w"], cat_it["h"] = pw, ph
+                    sz = (pw, ph)
+                    for key in ("short", "shortEn"):
+                        ns = norm_label(cat_it.get(key, ""))
+                        if ns:
+                            self.short_to_ids_by_size.setdefault(sz, {}).setdefault(ns, [])
+                            if iid not in self.short_to_ids_by_size[sz][ns]:
+                                self.short_to_ids_by_size[sz][ns].append(iid)
+                rgba = np.array(im.convert("RGBA")).astype(np.float32)
+                if im.mode == "RGBA":
+                    a = rgba[:, :, 3:4] / 255.0
+                    comp = (rgba[:, :, :3] * a + DEFAULT_BG * (1.0 - a)).astype(np.uint8)
+                else:
+                    comp = rgba[:, :, :3].astype(np.uint8)
+                r_rgb = cv2.resize(comp, (TPL_CELL * wc, TPL_CELL * hc), interpolation=cv2.INTER_AREA)
+                sz = (wc, hc)
+                m = self.masks_by_size.get(sz) or _slot_mask(*sz)
+                self.masks_by_size[sz] = m
+                bkt = self.item_buckets.get(sz)
+                if bkt is None:
+                    return False
+                vn, vr = _build_vec(r_rgb, m)
+                lab = _lab_color_descriptor(r_rgb, m)
+                bkt["T_norm"] = np.vstack([bkt["T_norm"], vn[None, :]])
+                bkt["T_raw"] = np.vstack([bkt["T_raw"], vr[None, :]])
+                bkt["T_lab"] = np.vstack([bkt["T_lab"], lab[None, :]])
+                bkt["meta"].append((iid, cat_it.get("name") or iid, norm_label(cat_it.get("short") or ""), False))
+                self.template_ids.add(iid)
+                return True
+            except Exception:
+                return False
 
     # ------------------------------------------------------------------
     # 1. Hideout 3D Overview + Bottom Bar Recognition
@@ -569,43 +663,61 @@ class VisualMatcher:
         gy1: int,
         cols: int,
         rows: int,
+        cell_px: int = 63,
     ) -> Tuple[List[Tuple[int, int, int, int]], int]:
         gray = cv2.cvtColor(im1080, cv2.COLOR_RGB2GRAY)
+        cp = cell_px
+        pad = max(6, int(cp * 0.10))
         occ = np.zeros((rows, cols), dtype=bool)
         for r in range(rows):
             for c in range(cols):
-                y0, x0 = gy1 + r * 63, gx1 + c * 63
-                patch = gray[y0 + 6:y0 + 57, x0 + 6:x0 + 57]
+                y0, x0 = gy1 + r * cp, gx1 + c * cp
+                patch = gray[y0 + pad:y0 + cp - pad, x0 + pad:x0 + cp - pad]
                 if patch.size and (float(np.percentile(patch, 95)) > 36 or float(patch.std()) > 8.0):
                     occ[r, c] = True
 
+        large_cell = cp > 70
+        wall_min = 44 if not large_cell else 16
+
         def has_v_wall(r_idx: int, cb: int) -> bool:
-            x = gx1 + cb * 63
-            y0 = gy1 + r_idx * 63
+            x = gx1 + cb * cp
+            y0 = gy1 + r_idx * cp
             best_v = 0.0
-            for dx in (0, 1, -1):
+            for dx in (-3, 0, 3) if large_cell else (0, 1, -1):
                 xx = x + dx
-                mid = gray[y0 + 6:y0 + 57, xx].astype(np.float32)
-                l2 = gray[y0 + 6:y0 + 57, xx - 2].astype(np.float32)
-                r2 = gray[y0 + 6:y0 + 57, xx + 2].astype(np.float32)
-                v = float(((mid >= 44) & (mid <= 115) & ((mid - np.minimum(l2, r2)) >= 10)).mean())
+                mid = gray[y0 + pad:y0 + cp - pad, xx].astype(np.float32)
+                if large_cell:
+                    # Large-cell dark grid lines run even under multi-cell items; use content
+                    # discontinuity across the seam to distinguish real item boundaries.
+                    l2 = gray[y0 + pad:y0 + cp - pad, xx - 8].astype(np.float32)
+                    r2 = gray[y0 + pad:y0 + cp - pad, xx + 8].astype(np.float32)
+                    v = float((np.abs(l2 - r2) >= 12).mean())
+                else:
+                    l2 = gray[y0 + pad:y0 + cp - pad, xx - 2].astype(np.float32)
+                    r2 = gray[y0 + pad:y0 + cp - pad, xx + 2].astype(np.float32)
+                    v = float(((mid >= wall_min) & (mid <= 115) & ((mid - np.minimum(l2, r2)) >= 10)).mean())
                 if v > best_v:
                     best_v = v
-            return best_v >= 0.65
+            return best_v >= (0.20 if large_cell else 0.65)
 
         def has_h_wall(rb: int, c_idx: int) -> bool:
-            y = gy1 + rb * 63
-            x0 = gx1 + c_idx * 63
+            y = gy1 + rb * cp
+            x0 = gx1 + c_idx * cp
             best_v = 0.0
-            for dy in (0, 1, -1):
+            for dy in (-3, 0, 3) if large_cell else (0, 1, -1):
                 yy = y + dy
-                mid = gray[yy, x0 + 6:x0 + 57].astype(np.float32)
-                u2 = gray[yy - 2, x0 + 6:x0 + 57].astype(np.float32)
-                d2 = gray[yy + 2, x0 + 6:x0 + 57].astype(np.float32)
-                v = float(((mid >= 44) & (mid <= 115) & ((mid - np.minimum(u2, d2)) >= 10)).mean())
+                mid = gray[yy, x0 + pad:x0 + cp - pad].astype(np.float32)
+                if large_cell:
+                    u2 = gray[yy - 8, x0 + pad:x0 + cp - pad].astype(np.float32)
+                    d2 = gray[yy + 8, x0 + pad:x0 + cp - pad].astype(np.float32)
+                    v = float((np.abs(u2 - d2) >= 12).mean())
+                else:
+                    u2 = gray[yy - 2, x0 + pad:x0 + cp - pad].astype(np.float32)
+                    d2 = gray[yy + 2, x0 + pad:x0 + cp - pad].astype(np.float32)
+                    v = float(((mid >= wall_min) & (mid <= 115) & ((mid - np.minimum(u2, d2)) >= 10)).mean())
                 if v > best_v:
                     best_v = v
-            return best_v >= 0.65
+            return best_v >= (0.20 if large_cell else 0.65)
 
         parent = {(r, c): (r, c) for r in range(rows) for c in range(cols) if occ[r, c]}
 
@@ -640,6 +752,109 @@ class VisualMatcher:
             boxes.append((c0, r0, c1 - c0 + 1, r1 - r0 + 1))
         boxes.sort(key=lambda b: (b[1], b[0]))
         return boxes, int(occ.sum())
+
+    @staticmethod
+    def _grid_line_energy(gray: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        cm = gray.mean(axis=0).astype(np.float32)
+        cs = gray.std(axis=0).astype(np.float32)
+        rm = gray.mean(axis=1).astype(np.float32)
+        rs = gray.std(axis=1).astype(np.float32)
+
+        def energy(p: np.ndarray, s: np.ndarray) -> np.ndarray:
+            neigh = 0.5 * (np.roll(p, -2) + np.roll(p, 2))
+            return np.clip(neigh - p, 0, None) * np.clip(1.0 - s / 22.0, 0.05, 1.0)
+
+        return energy(cm, cs), energy(rm, rs)
+
+    def _detect_partial_grid(
+        self,
+        img_np: np.ndarray,
+        allow_partial_grid: bool = False,
+    ) -> Optional[Tuple[int, int, int, int, int, int, int, Tuple[int, int, int, int]]]:
+        """Detect frameless grid crops: A) exact 63px 14x14 (01/02); B) periodic lines (04)."""
+        h, w = img_np.shape[:2]
+        if h < 200 or w < 200:
+            return None
+        gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+
+        # A class: near-square pure 14x14 grid at exact 63px pitch, origin (0,0)
+        if 0.90 <= w / float(h) <= 1.10:
+            cols = int(round(w / 63.0))
+            rows = int(round(h / 63.0))
+            if 8 <= cols <= 20 and cols == rows and abs(w - cols * 63) <= 3 and abs(h - rows * 63) <= 3:
+                return (0, 0, cols * 63, rows * 63, cols, rows, 63, (0, 0, cols * 63, rows * 63))
+
+        # B class: frameless partial high-res crop (e.g. 593x329 @ 126px pitch), bounded size
+        if not allow_partial_grid or w > 1400 or h > 1000:
+            return None
+        eX, eY = self._grid_line_energy(gray)
+        best = None
+        best_score = 1.5
+        for cp in range(54, 151):
+            nx = (w - 1) // cp + 1
+            ny = (h - 1) // cp + 1
+            if nx < 3 or nx > 15 or ny < 2 or ny > 15:
+                continue
+            if (nx - 1) * cp < w * 0.55 or (ny - 1) * cp < h * 0.45:
+                continue
+            # Precompute mean line energy for each possible origin in O(cp) vectorized chunks
+            x_scores = []
+            for gx0 in range(min(cp, w)):
+                s = float(eX[gx0::cp].mean())
+                if s >= 2.0:
+                    x_scores.append((gx0, s))
+            if not x_scores:
+                continue
+            y_scores = []
+            for gy0 in range(min(cp, h)):
+                s = float(eY[gy0::cp].mean())
+                if s >= 2.0:
+                    y_scores.append((gy0, s))
+            for gx0, sx in x_scores:
+                for gy0, sy in y_scores:
+                    score = (sx + sy) * 0.5
+                    if score > best_score:
+                        best_score = score
+                        best = (cp, gx0, gy0, len(range(gx0, w, cp)) - 1, len(range(gy0, h, cp)) - 1)
+        if not best:
+            return None
+        cp, gx0, gy0, cols, rows = best
+        # Snap origin to the darkest grid border within +/-3px
+        cm = gray.mean(axis=0)
+        rm = gray.mean(axis=1)
+        gx0 = max(0, gx0 - 3) + int(np.argmin(cm[max(0, gx0 - 3):gx0 + 4]))
+        gy0 = max(0, gy0 - 3) + int(np.argmin(rm[max(0, gy0 - 3):gy0 + 4]))
+        gx2, gy2 = gx0 + cols * cp, gy0 + rows * cp
+        if gx2 > w or gy2 > h:
+            return None
+        return (gx0, gy0, gx2, gy2, cols, rows, cp, (gx0, gy0, gx2, gy2))
+
+    def _resolve_short_alias(self, nlbl: str, sz: Tuple[int, int]) -> str:
+        """Map truncated/noisy OCR shorts (e.g. SCAR拉机 -> SCAR拉机柄) to catalog short keys."""
+        if not nlbl or nlbl in ("一", "-", "|", ".", "、"):
+            return ""
+        smap = self.short_to_ids_by_size.get(sz) or {}
+        if nlbl in smap:
+            return nlbl
+        q = nlbl.replace("0", "o")
+        best_key, best_sc = None, 0.0
+        for k in smap:
+            if len(k) < 2 or (len(q) == 1 and len(k) > 3):
+                continue
+            if k.startswith(q) or q.startswith(k):
+                diff = abs(len(k) - len(q))
+                sc = 0.78 if (len(q) >= 1 and diff <= 2) else min(len(k), len(q)) / float(max(len(k), len(q)))
+            else:
+                sc = difflib.SequenceMatcher(None, q, k).ratio()
+            if sc > best_sc:
+                best_key, best_sc = k, sc
+        return best_key if (best_key and best_sc >= 0.65) else nlbl
+
+    def has_direct_grid(self, img_np: np.ndarray, allow_partial_grid: bool = False) -> bool:
+        try:
+            return self._detect_partial_grid(img_np, allow_partial_grid=allow_partial_grid) is not None
+        except Exception:
+            return False
 
     @staticmethod
     def _extract_cell_label(
@@ -722,74 +937,112 @@ class VisualMatcher:
         lines: List[Dict[str, Any]],
         ocr: Any = None,
         include_crop_jpeg: bool = False,
+        allow_partial_grid: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """
-        Detect an EFT container popup window, segment every item box (c, r, wc, hc),
-        match against the full 575+ RGBA template catalog + 1,568 tarkov-guide items,
-        and return exact per-slot results + optional exact inner-grid JPEG crop.
+        Detect an EFT container popup window or frameless grid crop, segment item boxes (c, r, wc, hc),
+        read corner labels by direct 1x text_rec, and match against the full 4,188-item RGBA template
+        catalog with 3x3 Lab color fusion.
         """
         h, w = img_np.shape[:2]
-        if h < 480 or w < 640 or not self.item_buckets:
+        if h < 200 or w < 200 or not self.item_buckets:
             return None
 
-        sc = 1080.0 / float(h)
-        im1080 = cv2.resize(img_np, (int(round(w * sc)), 1080), interpolation=cv2.INTER_AREA)
-        ocr_1080 = [
-            (l["bounds"][0] * sc, l["bounds"][1] * sc, l["bounds"][2] * sc, l["bounds"][3] * sc, l["text"].strip())
-            for l in lines
-            if l["text"].strip()
-        ]
+        # Direct grid path: pure 14x14 crops (01/02) or frameless partial crop (04)
+        direct = self._detect_partial_grid(img_np, allow_partial_grid=allow_partial_grid)
+        cell_px = 63
+        if direct:
+            gx1, gy1, gx2, gy2, cols, rows, cell_px, _ = direct
+            im_work = img_np
+            ox1, oy1, ox2, oy2 = gx1, gy1, gx2, gy2
+            ocr_1080: List[Tuple[float, float, float, float, str]] = []
+            sc = 1.0
+            container_name = "局部配件裁图" if cols <= 6 else f"容器 ({cols}x{rows})"
+        else:
+            if h < 480 or w < 640:
+                return None
+            sc = 1080.0 / float(h)
+            im_work = cv2.resize(img_np, (int(round(w * sc)), 1080), interpolation=cv2.INTER_AREA)
+            ocr_1080 = [
+                (l["bounds"][0] * sc, l["bounds"][1] * sc, l["bounds"][2] * sc, l["bounds"][3] * sc, l["text"].strip())
+                for l in lines
+                if l["text"].strip()
+            ]
 
-        forced_title: Optional[str] = None
-        grid = self._detect_container_grid(im1080)
-        if not grid:
-            s_grid = self._detect_item_search_grid(im1080, ocr_1080)
-            if s_grid:
-                grid = s_grid[:7]
-                forced_title = s_grid[7]
-        if not grid:
-            return None
+            forced_title: Optional[str] = None
+            grid = self._detect_container_grid(im_work)
+            if not grid:
+                s_grid = self._detect_item_search_grid(im_work, ocr_1080)
+                if s_grid:
+                    grid = s_grid[:7]
+                    forced_title = s_grid[7]
+            if not grid:
+                return None
+            gx1, gy1, gx2, gy2, cols, rows, (ox1, oy1, ox2, oy2) = grid
+            if forced_title:
+                container_name = forced_title
+            else:
+                title_parts = []
+                for lx1, ly1, lx2, ly2, txt in ocr_1080:
+                    lcy = (ly1 + ly2) * 0.5
+                    if (oy1 - 2) <= lcy <= (gy1 + 2) and (ox1 - 4) <= lx1 <= (ox2 - 72):
+                        cleaned = re.sub(r"[\s↑↓▲▼×✕]+", "", txt).strip()
+                        if cleaned:
+                            title_parts.append((lx1, cleaned))
+                title_parts.sort(key=lambda x: x[0])
+                container_name = " ".join(x[1] for x in title_parts).strip() or f"容器 ({cols}x{rows})"
 
-        gx1, gy1, gx2, gy2, cols, rows, (ox1, oy1, ox2, oy2) = grid
-        boxes, occupied_cells = self._segment_grid_items(im1080, gx1, gy1, cols, rows)
+        boxes, occupied_cells = self._segment_grid_items(im_work, gx1, gy1, cols, rows, cell_px)
         if not boxes:
             return None
-
-        if forced_title:
-            container_name = forced_title
-        else:
-            # Extract container popup title from header bar (exclude right-side sort/close buttons)
-            title_parts = []
-            for lx1, ly1, lx2, ly2, txt in ocr_1080:
-                lcy = (ly1 + ly2) * 0.5
-                if (oy1 - 2) <= lcy <= (gy1 + 2) and (ox1 - 4) <= lx1 <= (ox2 - 72):
-                    cleaned = re.sub(r"[\s↑↓▲▼×✕]+", "", txt).strip()
-                    if cleaned:
-                        title_parts.append((lx1, cleaned))
-            title_parts.sort(key=lambda x: x[0])
-            container_name = " ".join(x[1] for x in title_parts).strip() or f"容器 ({cols}x{rows})"
 
         # Pre-extract labels and group by grid footprint for batched GEMM matching
         boxes_by_size: Dict[Tuple[int, int], List[Tuple[int, int, int, int, str, str]]] = {}
         slots_out: List[Dict[str, Any]] = []
 
         for (c, r, wc, hc) in boxes:
-            y0, x0 = gy1 + r * 63, gx1 + c * 63
-            x1 = x0 + wc * 63
+            y0, x0 = gy1 + r * cell_px, gx1 + c * cell_px
+            x1 = x0 + wc * cell_px
 
-            raw_lbl = self._extract_cell_label(ocr_1080, x0, y0, x1)
+            # Grid direct 1x crop text_rec from ORIGINAL image (no DBNet, no 2x, no CLAHE, rec_batch=1)
+            raw_lbl = ""
+            rec = ocr if (ocr is not None and hasattr(ocr, "recognize_crop")) else get_ocr_engine()
+            ny0, nx0 = int(round(y0 / sc)), int(round(x0 / sc))
+            ncell = int(round(cell_px / sc))
+            band_h = min(int(round(ncell * 0.34)), 36)
+            nx1 = nx0 + wc * ncell - 2
+            band = img_np[ny0 + 1:ny0 + band_h, nx0 + 2:nx1]
+            if band.size and (float(np.percentile(band, 98)) >= 105 or int(band.max()) >= 150):
+                try:
+                    raw_lbl, conf = rec.recognize_crop(band)
+                    # EFT corner labels are right-aligned; retry a tight right-edge band when
+                    # the icon top overlaps the full band and confuses text_rec.
+                    if conf < 0.60:
+                        rx0 = max(nx0 + 2, nx1 - min(32, int(ncell * 0.55)))
+                        rband = img_np[ny0 + 1:ny0 + band_h, rx0:nx1]
+                        if rband.size:
+                            rtxt, rconf = rec.recognize_crop(rband)
+                            if rconf > conf:
+                                raw_lbl, conf = rtxt, rconf
+                except Exception:
+                    raw_lbl = ""
+            if not raw_lbl:
+                raw_lbl = self._extract_cell_label(ocr_1080, x0, y0, x1)
             if not raw_lbl and ocr is not None:
                 raw_lbl = self._ocr_single_cell_label(img_np, sc, x0, y0, x1, ocr)
             # Normalize OCR digit-0 / letter-O typo for H2O2
             norm_raw = raw_lbl.replace("H202", "H2O2")
             nlbl = norm_label(norm_raw)
+            nlbl = self._resolve_short_alias(nlbl, (wc, hc))
 
-            if any(frag in raw_lbl for frag in SPECIAL_LABEL_FRAGMENTS):
-                slots_out.append({
-                    "c": c, "r": r, "wc": wc, "hc": hc,
-                    "itemId": None, "name": raw_lbl or "特殊物品", "label": raw_lbl,
-                })
-                continue
+            # On-demand RGBA icon fetch & hot registration for catalog IDs missing local .webp
+            if nlbl and (wc, hc) in self.item_buckets:
+                cands_fetch = (self.short_to_ids_by_size.get((wc, hc)) or {}).get(nlbl) or []
+                for cid in cands_fetch[:4]:
+                    if cid not in self.template_ids:
+                        self._ensure_icon(cid, wc, hc)
+
+            is_special = any(frag in raw_lbl for frag in SPECIAL_LABEL_FRAGMENTS)
 
             sz = (wc, hc)
             # Fast exact path: if OCR shortName uniquely identifies a catalog item without a local visual template
@@ -833,41 +1086,51 @@ class VisualMatcher:
 
             all_vecs = []
             all_raws = []
+            all_labs = []
             valid_entries = []
             for entry in grp:
                 c, r, _, _, raw_lbl, nlbl = entry
-                y0, x0 = gy1 + r * 63, gx1 + c * 63
-                e_vecs, e_raws = [], []
+                y0, x0 = gy1 + r * cell_px, gx1 + c * cell_px
+                e_vecs, e_raws, e_labs = [], [], []
                 for dy, dx in shifts:
                     yy, xx = y0 + dy, x0 + dx
-                    patch = im1080[yy:yy + hc * 63, xx:xx + wc * 63]
-                    if patch.shape[0] == hc * 63 and patch.shape[1] == wc * 63:
+                    patch = im_work[yy:yy + hc * cell_px, xx:xx + wc * cell_px]
+                    if patch.shape[0] == hc * cell_px and patch.shape[1] == wc * cell_px:
                         p_rs = cv2.resize(patch, (tw, th), interpolation=cv2.INTER_AREA)
                         vn, vr = _build_vec(p_rs, m)
                         e_vecs.append(vn)
                         e_raws.append(vr)
+                        e_labs.append(_lab_color_descriptor(p_rs, m))
                 if e_vecs:
                     start_i = len(all_vecs)
                     all_vecs.extend(e_vecs)
                     all_raws.extend(e_raws)
+                    all_labs.extend(e_labs)
                     valid_entries.append((entry, start_i, len(e_vecs)))
 
             if not valid_entries:
                 continue
 
             ncc_all = np.stack(all_vecs, axis=0) @ bkt["T_norm"].T
+            t_lab = bkt.get("T_lab")
 
             for (c, r, _, _, raw_lbl, nlbl), start_i, cnt_s in valid_entries:
                 sub_ncc = ncc_all[start_i:start_i + cnt_s]
                 best_s = np.argmax(sub_ncc, axis=0)
                 best_ncc = sub_ncc[best_s, np.arange(sub_ncc.shape[1])]
+                exact_ids = set(short_map_sz.get(nlbl) or []) if nlbl else set()
+                exact_ki = [ki for ki, (iid, _, _, _) in enumerate(bkt["meta"]) if iid in exact_ids]
 
-                top_k = list(np.argsort(best_ncc)[-12:][::-1])
-                if nlbl:
-                    for ki, (_, _, sname, _) in enumerate(bkt["meta"]):
-                        if sname and (sname == nlbl or (len(nlbl) >= 3 and (nlbl in sname or sname in nlbl))):
-                            if ki not in top_k:
-                                top_k.append(ki)
+                if exact_ki:
+                    # Same-shortName candidate set (e.g. black + FDE MBUS照门): decide by fused RGB + Lab
+                    top_k = exact_ki
+                else:
+                    top_k = list(np.argsort(best_ncc)[-12:][::-1])
+                    if nlbl:
+                        for ki, (_, _, sname, _) in enumerate(bkt["meta"]):
+                            if sname and (sname == nlbl or (len(nlbl) >= 3 and (nlbl in sname or sname in nlbl))):
+                                if ki not in top_k:
+                                    top_k.append(ki)
 
                 best_cand = None
                 best_final = -1.0
@@ -875,15 +1138,21 @@ class VisualMatcher:
                     si = int(best_s[ki])
                     ncc = float(best_ncc[ki])
                     l1 = float(np.mean(np.abs(all_raws[start_i + si] - bkt["T_raw"][ki]))) / 255.0
+                    lab_dist = (
+                        float(np.linalg.norm(all_labs[start_i + si] - t_lab[ki]))
+                        if t_lab is not None else 0.0
+                    )
                     iid, name, sname, _ = bkt["meta"][ki]
-                    score = ncc - 0.55 * max(0.0, l1 - 0.05)
+                    score = ncc - 0.55 * max(0.0, l1 - 0.05) - lab_dist / 100.0
 
                     lbl_match = False
                     exact_unique = False
+                    exact_same_name = False
                     if nlbl and sname:
                         if nlbl == sname:
                             score += 0.24
                             lbl_match = True
+                            exact_same_name = True
                             if len(short_map_sz.get(nlbl, [])) == 1:
                                 exact_unique = True
                         elif len(nlbl) >= 2 and (nlbl in sname or sname in nlbl):
@@ -897,18 +1166,22 @@ class VisualMatcher:
 
                     if score > best_final:
                         best_final = score
-                        best_cand = (iid, name, ncc, l1, score, lbl_match, exact_unique)
+                        best_cand = (iid, name, ncc, l1, score, lbl_match, exact_unique, exact_same_name, lab_dist)
 
                 matched_id: Optional[str] = None
                 matched_name = raw_lbl or "未识别物品"
                 if best_cand:
-                    iid, name, ncc, l1, fsc, lbl_m, exact_unique = best_cand
+                    iid, name, ncc, l1, fsc, lbl_m, exact_unique, exact_same_name, lab_dist = best_cand
                     has_disagreeing_lbl = bool(nlbl) and not lbl_m
+                    close_color = bool(t_lab is not None and lab_dist < 35.0)
                     accepted = (
-                        (exact_unique and ncc >= 0.15)
+                        exact_same_name
+                        or (exact_unique and ncc >= 0.15)
                         or (lbl_m and fsc >= 0.70 and ncc >= 0.45)
                         or (not nlbl and fsc >= 0.76 and ncc >= 0.74)
+                        or (not nlbl and close_color and fsc >= 0.45 and ncc >= 0.45)
                         or (has_disagreeing_lbl and fsc >= 0.82 and ncc >= 0.84)
+                        or (has_disagreeing_lbl and close_color and fsc >= 0.72 and ncc >= 0.72)
                     )
                     if accepted:
                         matched_id = iid
@@ -934,6 +1207,9 @@ class VisualMatcher:
                 })
 
         slots_out.sort(key=lambda s: (s["r"], s["c"]))
+        for s in slots_out:
+            if any(frag in (s.get("label") or "") for frag in SPECIAL_LABEL_FRAGMENTS):
+                s["special"] = True
         matched_counts = {}
         for s in slots_out:
             if s.get("itemId"):
@@ -942,7 +1218,7 @@ class VisualMatcher:
         crop_jpeg: Optional[bytes] = None
         if include_crop_jpeg:
             # Crop exact inner grid (gx1..gx2, gy1..gy2) so CSS percentage boxes align 1:1 to the pixel!
-            grid_crop = im1080[gy1:gy2, gx1:gx2]
+            grid_crop = im_work[gy1:gy2, gx1:gx2]
             buf = BytesIO()
             Image.fromarray(grid_crop).save(buf, format="JPEG", quality=86, optimize=True)
             crop_jpeg = buf.getvalue()
