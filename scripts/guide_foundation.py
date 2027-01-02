@@ -58,6 +58,8 @@ class GuideFoundation:
         self.items_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self.items_list: Dict[str, List[Dict[str, Any]]] = {}
         self.tasks_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        self.strict_prereqs: Dict[str, Dict[str, List[str]]] = {}
+        self.trader_task_ids: Dict[str, Dict[str, set]] = {}
         self.hideout_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self.barters_by_input: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
         self.barters_by_output: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
@@ -109,6 +111,8 @@ class GuideFoundation:
         items_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
         items_list: Dict[str, List[Dict[str, Any]]] = {}
         tasks_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        strict_prereqs: Dict[str, Dict[str, List[str]]] = {}
+        trader_task_ids: Dict[str, Dict[str, set]] = {}
         hideout_by_id: Dict[str, Dict[str, Dict[str, Any]]] = {}
         barters_by_input: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
         barters_by_output: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
@@ -139,6 +143,29 @@ class GuideFoundation:
                 if isinstance(t, dict) and t.get("id")
             }
             tasks_by_id[mode] = tmap
+
+            sp_map: Dict[str, List[str]] = {}
+            tr_map: Dict[str, set] = {}
+            for tid, t in tmap.items():
+                tr_name = str(t.get("trader") or "").strip()
+                if tr_name:
+                    tr_map.setdefault(tr_name, set()).add(tid)
+                # Strict prerequisite edges ONLY: status must be strictly ["complete"].
+                # Excludes ["active"] (e.g. Postman Pat 2 / Out of Curiosity / Big Customer),
+                # ["failed"], and mixed choice branches to prevent false completions.
+                reqs = t.get("requires") or []
+                strict_parents = []
+                for r in reqs:
+                    if not isinstance(r, dict):
+                        continue
+                    pid = str(r.get("task") or "").strip()
+                    st = [str(x).lower() for x in (r.get("status") or [])]
+                    if pid and st == ["complete"]:
+                        strict_parents.append(pid)
+                if strict_parents:
+                    sp_map[tid] = strict_parents
+            strict_prereqs[mode] = sp_map
+            trader_task_ids[mode] = tr_map
 
             hmap = {
                 str(h["id"]): h
@@ -236,6 +263,8 @@ class GuideFoundation:
         self.items_by_id = items_by_id
         self.items_list = items_list
         self.tasks_by_id = tasks_by_id
+        self.strict_prereqs = strict_prereqs
+        self.trader_task_ids = trader_task_ids
         self.hideout_by_id = hideout_by_id
         self.barters_by_input = barters_by_input
         self.barters_by_output = barters_by_output
@@ -260,6 +289,63 @@ class GuideFoundation:
         self.ensure_loaded()
         m = mode if mode in VALID_MODES else "pve"
         return self.items_by_id.get(m) or self.items_by_id.get("pve") or {}
+
+    def infer_completed_prereqs(
+        self,
+        seed_task_ids: List[str],
+        mode: str = "pve",
+    ) -> List[Dict[str, str]]:
+        """
+        Walk backward from unlocked/active/completed seed tasks along strictly-required
+        status==['complete'] prerequisite edges only. Returns deduplicated ancestor tasks
+        that MUST already be completed (excluding the seed tasks themselves).
+        """
+        self.ensure_loaded()
+        m = self._normalize_mode(mode)
+        sp_map = self.strict_prereqs.get(m) or self.strict_prereqs.get("pve") or {}
+        tmap = self.tasks_by_id.get(m) or self.tasks_by_id.get("pve") or {}
+
+        seed_set = {str(x) for x in seed_task_ids if x}
+        visited = set(seed_set)
+        queue = list(seed_set)
+        ancestors: List[Dict[str, str]] = []
+
+        while queue:
+            cur = queue.pop(0)
+            for pid in sp_map.get(cur, ()):
+                if pid in visited:
+                    continue
+                visited.add(pid)
+                queue.append(pid)
+                tinfo = tmap.get(pid) or {}
+                ancestors.append({
+                    "id": pid,
+                    "title": str(tinfo.get("name") or pid),
+                    "trader": str(tinfo.get("trader") or ""),
+                })
+        return ancestors
+
+    def get_trader_task_ids(self, trader_name: str, mode: str = "pve") -> set:
+        """Return all static catalog task IDs belonging to a specific trader."""
+        self.ensure_loaded()
+        m = self._normalize_mode(mode)
+        tr_map = self.trader_task_ids.get(m) or self.trader_task_ids.get("pve") or {}
+        return set(tr_map.get((trader_name or "").strip()) or set())
+
+    def get_unlock_graph_summary(self, mode: str = "pve") -> Dict[str, Any]:
+        """Return strict-complete prerequisite adjacency map for UI / diagnostic inspection."""
+        self.ensure_loaded()
+        m = self._normalize_mode(mode)
+        sp_map = self.strict_prereqs.get(m) or {}
+        tmap = self.tasks_by_id.get(m) or {}
+        prereq_nodes = {pid for ps in sp_map.values() for pid in ps}
+        return {
+            "mode": m,
+            "totalTasks": len(tmap),
+            "tasksWithStrictPrereq": len(sp_map),
+            "uniqueStrictPrereqNodes": len(prereq_nodes),
+            "strictPrereqs": sp_map,
+        }
 
     @staticmethod
     def _normalize_mode(mode: str) -> str:

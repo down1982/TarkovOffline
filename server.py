@@ -389,6 +389,9 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
         t_prog["mode"] = target_mode
         t_prog.setdefault("faction", "all")
 
+        auto_prereq_titles = []
+        auto_diff_titles = []
+
         for t in parsed.get("completed_tasks") or []:
             tid = str(t["id"])
             if not t_prog["completed"].get(tid):
@@ -404,6 +407,52 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
             if not t_prog["active"].get(tid):
                 t_prog["active"][tid] = True
                 changed = True
+
+        # Rule 1: Strict prerequisite DAG closure (status == ['complete'] ancestors MUST be completed)
+        try:
+            gf = get_guide()
+            seed_ids = (
+                [str(t["id"]) for t in (parsed.get("completed_tasks") or [])]
+                + [str(t["id"]) for t in (parsed.get("active_tasks") or [])]
+            )
+            if parsed.get("show_locked_checked") is False:
+                seed_ids.extend(str(t["id"]) for t in (parsed.get("available_tasks") or []))
+            if seed_ids:
+                for anc in gf.infer_completed_prereqs(seed_ids, mode=target_mode):
+                    pid = str(anc["id"])
+                    if not t_prog["completed"].get(pid):
+                        t_prog["completed"][pid] = True
+                        auto_prereq_titles.append(anc.get("title") or pid)
+                        changed = True
+                    if t_prog["active"].pop(pid, None) is not None:
+                        changed = True
+
+            # Rule 2: Same-trader full uncompleted-list diff (when '显示已完成' is OFF and left column
+            # fits completely on screen with zero scroll clipping and zero OCR misses, any previously
+            # active task of the same trader that disappeared from the list has been turned in).
+            trader_name = parsed.get("trader")
+            if (
+                parsed.get("screen_type") == "trader_tasks"
+                and parsed.get("show_completed_checked") is False
+                and parsed.get("left_list_complete") is True
+                and trader_name
+            ):
+                visible_ids = (
+                    {str(t["id"]) for t in (parsed.get("completed_tasks") or [])}
+                    | {str(t["id"]) for t in (parsed.get("active_tasks") or [])}
+                    | {str(t["id"]) for t in (parsed.get("available_tasks") or [])}
+                )
+                trader_tids = gf.get_trader_task_ids(trader_name, mode=target_mode)
+                tmap = gf.tasks_by_id.get(target_mode) or gf.tasks_by_id.get("pve") or {}
+                for active_tid in list(t_prog["active"].keys()):
+                    if active_tid in trader_tids and active_tid not in visible_ids:
+                        t_prog["active"].pop(active_tid, None)
+                        if not t_prog["completed"].get(active_tid):
+                            t_prog["completed"][active_tid] = True
+                            auto_diff_titles.append((tmap.get(active_tid) or {}).get("name") or active_tid)
+                        changed = True
+        except Exception:
+            pass
 
         for tid, progs in (parsed.get("objective_progress") or {}).items():
             if progs and t_prog["objectiveProgress"].get(str(tid)) != progs:
@@ -450,7 +499,14 @@ def merge_parsed_screenshot_into_save(parsed: dict, fallback_mode: str = "pve") 
             save["stash"] = pve_bucket.get("stash", {})
             atomic_write_json(SYNC_FILE, save)
 
-    return {"mode": target_mode, "changed": changed, "meta": get_sync_meta()}
+    return {
+        "mode": target_mode,
+        "changed": changed,
+        "meta": get_sync_meta(),
+        "inferredPrereqCount": len(auto_prereq_titles),
+        "inferredDiffCount": len(auto_diff_titles),
+        "inferredCompletedTitles": (auto_prereq_titles + auto_diff_titles)[:12],
+    }
 
 
 class TarkovHandler(SimpleHTTPRequestHandler):
@@ -558,6 +614,14 @@ class TarkovHandler(SimpleHTTPRequestHandler):
         if clean_path == "/api/guide/status":
             try:
                 self.send_json(200, {"ok": True, **get_guide().status()})
+            except Exception as e:
+                self.send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if clean_path == "/api/tasks/unlock-graph":
+            try:
+                mode = normalize_mode((qs.get("mode") or ["pve"])[0])
+                self.send_json(200, {"ok": True, **get_guide().get_unlock_graph_summary(mode=mode)})
             except Exception as e:
                 self.send_json(500, {"ok": False, "error": str(e)})
             return
@@ -877,8 +941,13 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                     "trader": parsed.get("trader"),
                     "playerLevel": parsed.get("player_level"),
                     "showCompletedChecked": parsed.get("show_completed_checked"),
+                    "showLockedChecked": parsed.get("show_locked_checked"),
+                    "leftListComplete": bool(parsed.get("left_list_complete")),
                     "activeCount": len(parsed.get("active_tasks") or []),
                     "completedCount": len(parsed.get("completed_tasks") or []),
+                    "inferredPrereqCount": merge_info.get("inferredPrereqCount", 0),
+                    "inferredDiffCount": merge_info.get("inferredDiffCount", 0),
+                    "inferredCompletedTitles": merge_info.get("inferredCompletedTitles") or [],
                     "activeTitles": [t["title"] for t in (parsed.get("active_tasks") or [])[:8]],
                     "completedTitles": [t["title"] for t in (parsed.get("completed_tasks") or [])[:8]],
                     "objectiveProgress": parsed.get("objective_progress") or {},
@@ -1121,8 +1190,12 @@ class TarkovHandler(SimpleHTTPRequestHandler):
                         "trader": parsed.get("trader"),
                         "active": [t["title"] for t in (parsed.get("active_tasks") or [])],
                         "completed": [t["title"] for t in (parsed.get("completed_tasks") or [])],
+                        "available": [t["title"] for t in (parsed.get("available_tasks") or [])],
+                        "inferredCompleted": [t["title"] for t in (parsed.get("inferred_completed_tasks") or [])],
                         "objectiveProgress": parsed.get("objective_progress") or {},
                         "showCompletedChecked": parsed.get("show_completed_checked"),
+                        "showLockedChecked": parsed.get("show_locked_checked"),
+                        "leftListComplete": bool(parsed.get("left_list_complete")),
                     },
                     "hideoutLevels": parsed.get("hideout_levels") or {},
                 })

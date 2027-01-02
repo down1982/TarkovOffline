@@ -507,8 +507,12 @@ def parse_screenshot(
         "player_level": None,
         "trader": None,
         "show_completed_checked": None,
+        "show_locked_checked": None,
+        "left_list_complete": False,
         "active_tasks": [],
         "completed_tasks": [],
+        "available_tasks": [],
+        "inferred_completed_tasks": [],
         "daily_tasks": [],
         "unmatched_left_rows": [],
         "objective_progress": {},
@@ -585,11 +589,12 @@ def parse_screenshot(
     if is_task_screen:
         info["screen_type"] = "trader_tasks"
 
-        # Detect '显示已完成' checkbox state
+        # Detect '显示已完成' & '显示未解锁' checkbox states
         for l in lines:
-            if "显示已完成" in l["text"]:
+            if "显示已完成" in l["text"] and info["show_completed_checked"] is None:
                 info["show_completed_checked"] = detect_checkbox_checked(img_np, l["box"])
-                break
+            elif "显示未解锁" in l["text"] and info["show_locked_checked"] is None:
+                info["show_locked_checked"] = detect_checkbox_checked(img_np, l["box"])
 
         # Collect left-column rows sorted top-to-bottom (skip top trader strip & bottom bar)
         left_rows = [
@@ -600,6 +605,8 @@ def parse_screenshot(
 
         in_daily_section = False
         candidate_titles = []
+        left_header_top_visible = False
+        max_left_item_y2 = 0.0
         skip_prefixes = ("显示已完成", "显示未解锁", "信任度等级", "核心任务", "完成", "更换", "主菜单", "藏身处")
 
         for l in left_rows:
@@ -609,6 +616,10 @@ def parse_screenshot(
             # Ignore bottom-left version/mode watermark (e.g. '1.4.0.1.49629 | PvE')
             if re.search(r"\d+\.\d+\.\d+(?:\.\d+)+", txt) or re.fullmatch(r"\|?\s*(?:PvE|PvP\s*S?)", txt, re.IGNORECASE):
                 continue
+            if l["bounds"][1] < h * 0.36 and any(k in txt for k in ("信任度等级", "核心任务")):
+                left_header_top_visible = True
+            if not any(txt.startswith(p) for p in ("主菜单", "藏身处")):
+                max_left_item_y2 = max(max_left_item_y2, float(l["bounds"][3]))
             if "行动任务" in txt:
                 in_daily_section = True
                 continue
@@ -688,16 +699,21 @@ def parse_screenshot(
                     eff_status = detail_status
                 if eff_status == "completed":
                     info["completed_tasks"].append(entry)
-                elif eff_status in ("failed", "available"):
+                elif eff_status == "available":
+                    info["available_tasks"].append(entry)
+                elif eff_status == "failed":
                     pass
                 else:
                     info["active_tasks"].append(entry)
-            elif row_state in ("failed", "neutral"):
-                # Unaccepted/available (neutral grey) or failed (red): do not mark active or completed
+            elif row_state == "neutral":
+                # Unaccepted/available (or locked if '显示未解锁' is checked): record separately for safe DAG closure
+                info["available_tasks"].append(entry)
+            elif row_state == "failed":
                 pass
 
         # Also record detail_task if it was scrolled out of the left list (e.g. Therapist '无主货物' scrolled off top)
-        if detail_task and detail_task["id"] not in seen_ids:
+        detail_scrolled_out = bool(detail_task and detail_task["id"] not in seen_ids)
+        if detail_scrolled_out:
             entry = {
                 "id": detail_task["id"],
                 "title": detail_task["title"],
@@ -711,6 +727,40 @@ def parse_screenshot(
             elif detail_status == "active":
                 info["active_tasks"].append(entry)
                 seen_ids.add(detail_task["id"])
+            elif detail_status == "available":
+                info["available_tasks"].append(entry)
+                seen_ids.add(detail_task["id"])
+
+        # Strict full-list visibility check: top header visible, bottom ends cleanly above 86.5% height
+        # (no scroll overflow), zero OCR misses, trader identified, and selected detail not scrolled out.
+        info["left_list_complete"] = bool(
+            left_header_top_visible
+            and 0.0 < max_left_item_y2 < (h * 0.865)
+            and len(info["unmatched_left_rows"]) == 0
+            and bool(info["trader"])
+            and len(seen_ids) >= 1
+            and not detail_scrolled_out
+        )
+
+        # Infer strictly-required completed prerequisite ancestors via tarkov-guide DAG (status == ['complete'])
+        try:
+            from scripts.guide_foundation import get_guide_foundation
+            gf = get_guide_foundation()
+            seed_ids = (
+                [t["id"] for t in info["completed_tasks"]]
+                + [t["id"] for t in info["active_tasks"]]
+            )
+            # Only treat neutral/available rows as unlock evidence when '显示未解锁' is explicitly unchecked
+            if info["show_locked_checked"] is False:
+                seed_ids.extend(t["id"] for t in info["available_tasks"])
+            if seed_ids:
+                explicit_done = {t["id"] for t in info["completed_tasks"]}
+                inferred = gf.infer_completed_prereqs(seed_ids, mode=info.get("mode") or "pve")
+                info["inferred_completed_tasks"] = [
+                    it for it in inferred if it["id"] not in explicit_done
+                ]
+        except Exception:
+            pass
 
         if detail_task and detail_status != "completed":
             obj_progress, obj_done = extract_per_objective_progress(
